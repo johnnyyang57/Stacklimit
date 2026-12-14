@@ -1,0 +1,30 @@
+max-bonus-stack: 32
+
+packages:
+  1:
+    amount: 1
+    price: 5000
+    old-price: ""
+  2:
+    amount: 4
+    price: 15000
+    old-price: "$20,000"
+  3:
+    amount: 8
+    price: 30000
+    old-price: "$40,000"
+  4:
+    amount: 16
+    price: 65000
+    old-price: "$80,000"
+  5:
+    amount: 32
+    price: 140000
+    old-price: "$160,000"
+
+# 重新套用物品堆疊元件的週期（ticks）。20 ticks = 1 秒。
+refresh-interval-ticks: 20
+
+# 實體儲存容器（箱子、雙箱、木桶、界伏盒、漏斗、終界箱）會在開啟／互動／漏斗搬運時
+# 將 Inventory#setMaxStackSize 設為 99；每個物品仍由自身 max_stack_size 元件限制。
+container-max-stack-size: 99

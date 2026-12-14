@@ -1,0 +1,21 @@
+name: StackLimit
+version: '1.0.0'
+main: tw.xingluo.stacklimit.StackLimitPlugin
+api-version: '26.3'
+description: 玩家堆疊上限升級與容器超額儲存支援
+softdepend:
+  - Vault
+commands:
+  stackshop:
+    description: 開啟堆疊上限升級商店
+    usage: /stackshop
+  stackadmin:
+    description: 管理玩家堆疊升級資料
+    usage: /stackadmin <reload|view|set|reset> [玩家] [數值]
+permissions:
+  stackshop.use:
+    description: 使用堆疊升級商店
+    default: true
+  stacklimit.admin:
+    description: 管理玩家堆疊升級資料
+    default: op

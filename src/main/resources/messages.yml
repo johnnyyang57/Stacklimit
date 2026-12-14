@@ -1,0 +1,53 @@
+# StackLimit 1.0.0 - all plugin messages are customizable here.
+# Color codes use '&' (example: &aGreen). Placeholders are described in README.md.
+# Apply edits with: /stackadmin reload
+
+prefix: "&8[&bStackLimit&8] &r"
+
+general:
+  no-permission: "%prefix%&c你沒有權限使用此指令。"
+  player-only: "%prefix%&c只有玩家可以使用此指令。"
+
+shop:
+  title: "&8堆疊上限升級商店"
+  item-name: "&a&l升級 +%amount% 堆疊上限"
+  lore-current: "&7目前額外堆疊數：&e+%current% &7/ +%max%"
+  lore-old-price: "&7升級費用：&c&m%old_price%&r &a%price%"
+  lore-price: "&7升級費用：&a%price%"
+  lore-spacer: ""
+  lore-click: "&e[點擊購買 +%amount%]"
+  error-over-cap: "%prefix%&c購買後將超過最高升級上限 (+%max%)！"
+  error-insufficient-funds: "%prefix%&c你的金錢不足！"
+  error-withdraw: "%prefix%&c扣款失敗：%error%"
+  purchase-success: "%prefix%&a升級成功！目前額外堆疊上限：&e+%next%"
+
+admin:
+  help-title: "%prefix%&e=== 管理員堆疊資料管理 ==="
+  help-reload: "%prefix%&a/stackadmin reload &7- 重新載入 config.yml 與 messages.yml"
+  help-view: "%prefix%&a/stackadmin view <玩家> &7- 查看玩家數據"
+  help-set: "%prefix%&a/stackadmin set <玩家> <數值> &7- 修改玩家數據"
+  help-reset: "%prefix%&a/stackadmin reset <玩家> &7- 重置玩家數據"
+  view: "%prefix%&a玩家 &e%player% &a目前的堆疊升級數據：&e+%value%"
+  usage-set: "%prefix%&c格式：/stackadmin set <玩家> <數字>"
+  invalid-number: "%prefix%&c數值必須是整數。"
+  value-out-of-range: "%prefix%&c數值必須介於 0 到 %max%。"
+  set-success: "%prefix%&a已將玩家 &e%player% &a的堆疊升級數據修改為：&e+%value%"
+  reset-success: "%prefix%&a已重置玩家 &e%player% &a的堆疊升級數據！"
+
+reload:
+  success: "%prefix%&aStackLimit 設定及訊息已重新載入！"
+  details: "%prefix%&7最高額外堆疊：&e+%max_bonus% &7| 容器上限：&e%container_max% &7| 已排程更新玩家：&e%online%"
+  data-preserved: "%prefix%&8玩家已購買的升級資料不會被清除。"
+
+# Server console log messages. These are also customizable.
+log:
+  vault-missing: "Vault economy service was not found. Check Vault and your economy provider. Disabling StackLimit."
+  enabled: "StackLimit 1.0.0 enabled. Extra stack cap: +%max_bonus%."
+  storage-mode: "Using Paper max_stack_size components and expandable storage inventories; native inventory actions are not cancelled."
+  disabled: "StackLimit disabled; player upgrade data saved."
+  command-missing: "plugin.yml is missing command definition: %command%"
+  data-folder-failed: "Could not create plugin data folder."
+  messages-folder-failed: "Could not create plugin data folder while preparing messages.yml."
+  invalid-uuid: "Ignoring invalid player UUID: %uuid%"
+  save-data-failed: "Failed to save player stack data: %error%"
+  configuration-reloaded: "Configuration and messages reloaded. Max bonus: +%max_bonus%, container max: %container_max%, online players scheduled: %online%."

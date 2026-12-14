@@ -1,0 +1,969 @@
+package tw.xingluo.stacklimit;
+
+import net.milkbowl.vault.economy.Economy;
+import net.milkbowl.vault.economy.EconomyResponse;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.event.inventory.InventoryPickupItemEvent;
+import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.RegisteredServiceProvider;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * StackLimit 1.0.0
+ *
+ * Key implementation detail:
+ * Paper 1.20.5+ exposes ItemMeta#setMaxStackSize(Integer). The component is
+ * copied with an ItemStack, allowing Minecraft/Paper's normal inventory code
+ * to handle left/right clicks, shift-clicks, hotbar swaps, double-clicks and
+ * drag operations without this plugin cancelling and recreating those actions.
+ */
+public final class StackLimitPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+
+    private static final int[] SHOP_SLOTS = {11, 12, 13, 14, 15};
+    private static final int[] PACKAGE_AMOUNTS = {1, 4, 8, 16, 32};
+    private static final double[] PACKAGE_PRICES = {5000, 15000, 30000, 65000, 140000};
+
+    private final Map<UUID, Integer> upgrades = new HashMap<>();
+    private Economy economy;
+    private File dataFile;
+    private YamlConfiguration data;
+    private File messagesFile;
+    private YamlConfiguration messages;
+    private int maxBonusStack;
+    private int containerMaxStackSize;
+    private BukkitTask refreshTask;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        reloadConfig();
+        loadMessages();
+        maxBonusStack = Math.max(0, Math.min(32, getConfig().getInt("max-bonus-stack", 32)));
+        containerMaxStackSize = Math.max(64, Math.min(99, getConfig().getInt("container-max-stack-size", 99)));
+        loadPlayerData();
+
+        if (!setupEconomy()) {
+            getLogger().severe(rawMessage("log.vault-missing"));
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        registerCommand("stackshop");
+        registerCommand("stackadmin");
+        Bukkit.getPluginManager().registerEvents(this, this);
+
+        startRefreshTask();
+
+        // Also handles plugin-manager hot re-enable while players are online.
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            scheduleRefresh(player, true);
+        }
+
+        getLogger().info(rawMessage("log.enabled", "max_bonus", maxBonusStack));
+        getLogger().info(rawMessage("log.storage-mode"));
+    }
+
+    /** Start (or restart after /stackadmin reload) the low-frequency safety refresh task. */
+    private void startRefreshTask() {
+        if (refreshTask != null) {
+            refreshTask.cancel();
+            refreshTask = null;
+        }
+
+        long interval = Math.max(20L, getConfig().getLong("refresh-interval-ticks", 20L));
+        refreshTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                // Catch items introduced by /give or other plugins, not only purchase/pickup events.
+                refreshPlayer(player, false);
+            }
+        }, 1L, interval);
+    }
+
+    @Override
+    public void onDisable() {
+        savePlayerData();
+        economy = null;
+        // Bukkit automatically cancels this plugin's scheduled tasks and unregisters its listeners.
+        getLogger().info(rawMessage("log.disabled"));
+    }
+
+    private void registerCommand(String name) {
+        PluginCommand command = getCommand(name);
+        if (command == null) {
+            getLogger().severe(rawMessage("log.command-missing", "command", name));
+            return;
+        }
+        command.setExecutor(this);
+        command.setTabCompleter(this);
+    }
+
+    private boolean setupEconomy() {
+        if (Bukkit.getPluginManager().getPlugin("Vault") == null) {
+            return false;
+        }
+        RegisteredServiceProvider<Economy> registration =
+                getServer().getServicesManager().getRegistration(Economy.class);
+        if (registration == null) {
+            return false;
+        }
+        economy = registration.getProvider();
+        return economy != null;
+    }
+
+    private void loadPlayerData() {
+        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
+            getLogger().warning(rawMessage("log.data-folder-failed"));
+        }
+        dataFile = new File(getDataFolder(), "data.yml");
+        data = YamlConfiguration.loadConfiguration(dataFile);
+        upgrades.clear();
+
+        if (data.isConfigurationSection("players")) {
+            for (String key : data.getConfigurationSection("players").getKeys(false)) {
+                try {
+                    UUID uuid = UUID.fromString(key);
+                    // Preserve purchased progress (up to the hard-supported +32) even if
+                    // max-bonus-stack is temporarily lowered in config.yml.
+                    int value = Math.max(0, Math.min(32, data.getInt("players." + key, 0)));
+                    if (value > 0) {
+                        upgrades.put(uuid, value);
+                    }
+                } catch (IllegalArgumentException exception) {
+                    getLogger().warning(rawMessage("log.invalid-uuid", "uuid", key));
+                }
+            }
+        }
+    }
+
+    private void savePlayerData() {
+        if (dataFile == null) {
+            return;
+        }
+        if (data == null) {
+            data = new YamlConfiguration();
+        }
+        data.set("players", null);
+        for (Map.Entry<UUID, Integer> entry : upgrades.entrySet()) {
+            data.set("players." + entry.getKey(), entry.getValue());
+        }
+        try {
+            data.save(dataFile);
+        } catch (IOException exception) {
+            getLogger().severe(rawMessage("log.save-data-failed", "error", exception.getMessage()));
+        }
+    }
+
+    private int getUpgrade(UUID uuid) {
+        // Apply the currently configured cap without deleting the player's saved upgrade.
+        return Math.max(0, Math.min(maxBonusStack, upgrades.getOrDefault(uuid, 0)));
+    }
+
+    private int getAllowedStack(Player player, ItemStack item) {
+        if (isEmpty(item)) {
+            return 0;
+        }
+        int vanilla = item.getType().getMaxStackSize();
+        if (vanilla <= 1) {
+            return 1;
+        }
+        // ItemMeta#setMaxStackSize accepts 1..99. With the configured +32,
+        // vanilla 64 becomes 96 and vanilla 16 becomes 48.
+        return Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+    }
+
+    /** Apply the player's actual max_stack_size component to one ItemStack. */
+    private boolean applyPlayerStackLimit(Player player, ItemStack item) {
+        if (isEmpty(item)) {
+            return false;
+        }
+
+        int vanilla = item.getType().getMaxStackSize();
+        int wanted = vanilla <= 1 ? vanilla : Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) {
+            return false;
+        }
+
+        if (wanted == vanilla) {
+            if (!meta.hasMaxStackSize()) {
+                return false;
+            }
+            // Remove our previous custom component when this player has no bonus.
+            meta.setMaxStackSize(null);
+        } else {
+            if (meta.hasMaxStackSize() && meta.getMaxStackSize() == wanted) {
+                return false;
+            }
+            meta.setMaxStackSize(wanted);
+        }
+        return item.setItemMeta(meta);
+    }
+
+    private void applyPlayerInventoryLimits(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        preparePlayerInventory(player);
+        ItemStack[] contents = inventory.getContents();
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack item = contents[slot];
+            if (!isEmpty(item) && applyPlayerStackLimit(player, item)) {
+                inventory.setItem(slot, item);
+            }
+        }
+        ItemStack cursor = player.getItemOnCursor();
+        if (!isEmpty(cursor) && applyPlayerStackLimit(player, cursor)) {
+            player.setItemOnCursor(cursor);
+        }
+    }
+
+    // ---------- Events: apply the component, but do not cancel normal inventory actions ----------
+
+    /**
+     * Real block storage inventories need a 99-slot stack ceiling before vanilla
+     * processes a click. The stored ItemStack keeps its own max_stack_size component.
+     */
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onStorageOpen(InventoryOpenEvent event) {
+        prepareStorageInventory(event.getInventory());
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onInventoryClickPrepare(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (event.getView().getTopInventory().getHolder() instanceof ShopHolder) {
+            return;
+        }
+
+        // Prepare both inventories before vanilla handles left/right/shift/number-key/double clicks.
+        prepareStorageInventory(event.getView().getTopInventory());
+        applyPlayerInventoryLimits(player);
+
+        // Only rewrite an item that is already in the player's inventory. A stack inside
+        // a chest belongs to storage and must retain the max_stack_size it was stored with.
+        if (event.getClickedInventory() == player.getInventory()) {
+            ItemStack clicked = event.getCurrentItem();
+            if (!isEmpty(clicked) && applyPlayerStackLimit(player, clicked)) {
+                event.setCurrentItem(clicked);
+            }
+        }
+
+        ItemStack cursor = event.getView().getCursor();
+        if (!isEmpty(cursor) && applyPlayerStackLimit(player, cursor)) {
+            event.getView().setCursor(cursor);
+        }
+
+        // Native click results (including items moved into/out of a chest) are normalized next tick.
+        scheduleRefresh(player, false);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onInventoryDragPrepare(InventoryDragEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (event.getView().getTopInventory().getHolder() instanceof ShopHolder) {
+            return;
+        }
+
+        prepareStorageInventory(event.getView().getTopInventory());
+        applyPlayerInventoryLimits(player);
+
+        ItemStack oldCursor = event.getOldCursor();
+        if (!isEmpty(oldCursor)) {
+            applyPlayerStackLimit(player, oldCursor);
+        }
+
+        // Only apply this player's limit to destinations in the bottom/player inventory.
+        // Proposed stacks destined for a chest keep the cursor stack's component unchanged.
+        int topSize = event.getView().getTopInventory().getSize();
+        for (Map.Entry<Integer, ItemStack> entry : event.getNewItems().entrySet()) {
+            if (entry.getKey() >= topSize) {
+                ItemStack proposed = entry.getValue();
+                if (!isEmpty(proposed)) {
+                    applyPlayerStackLimit(player, proposed);
+                }
+            }
+        }
+
+        ItemStack resultCursor = event.getCursor();
+        if (!isEmpty(resultCursor)) {
+            applyPlayerStackLimit(player, resultCursor);
+            event.setCursor(resultCursor);
+        }
+        scheduleRefresh(player, false);
+    }
+
+    /**
+     * Paper does not guarantee that Inventory#setMaxStackSize is preserved between
+     * opens/operations, so reapply it when hoppers move items as well.
+     */
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onStorageMove(InventoryMoveItemEvent event) {
+        prepareStorageInventory(event.getSource());
+        prepareStorageInventory(event.getDestination());
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onStoragePickup(InventoryPickupItemEvent event) {
+        prepareStorageInventory(event.getInventory());
+    }
+
+    /**
+     * The player's own inventory also needs a 99 ceiling; the per-item component
+     * still determines the actual limit for each stack.
+     */
+    private void preparePlayerInventory(Player player) {
+        player.getInventory().setMaxStackSize(getUpgrade(player.getUniqueId()) > 0 ? 99 : 64);
+    }
+
+    /**
+     * Expand only real storage containers. Custom chest GUIs are deliberately excluded.
+     * This covers normal/double chests, barrels, shulker boxes, hoppers and ender chests.
+     */
+    private void prepareStorageInventory(Inventory inventory) {
+        if (inventory == null) {
+            return;
+        }
+
+        InventoryType type = inventory.getType();
+        boolean supportedType = type == InventoryType.CHEST
+                || type == InventoryType.BARREL
+                || type == InventoryType.SHULKER_BOX
+                || type == InventoryType.HOPPER
+                || type == InventoryType.ENDER_CHEST;
+        if (!supportedType) {
+            return;
+        }
+
+        Object holder = inventory.getHolder();
+        boolean realStorage = holder instanceof Container
+                || holder instanceof DoubleChest
+                || type == InventoryType.ENDER_CHEST;
+        if (realStorage && inventory.getMaxStackSize() != containerMaxStackSize) {
+            inventory.setMaxStackSize(containerMaxStackSize);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onPickupPrepare(EntityPickupItemEvent event) {
+        if (!(event.getEntity() instanceof Player player)) {
+            return;
+        }
+        applyPlayerInventoryLimits(player);
+        Item itemEntity = event.getItem();
+        ItemStack groundStack = itemEntity.getItemStack();
+        if (!isEmpty(groundStack)) {
+            applyPlayerStackLimit(player, groundStack);
+            itemEntity.setItemStack(groundStack);
+        }
+        scheduleRefresh(player, true);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onDropPrepare(PlayerDropItemEvent event) {
+        ItemStack dropped = event.getItemDrop().getItemStack();
+        if (!isEmpty(dropped)) {
+            applyPlayerStackLimit(event.getPlayer(), dropped);
+            event.getItemDrop().setItemStack(dropped);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoin(PlayerJoinEvent event) {
+        scheduleRefresh(event.getPlayer(), true);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(PlayerRespawnEvent event) {
+        scheduleRefresh(event.getPlayer(), true);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onQuit(PlayerQuitEvent event) {
+        // Keep the saved player inventory consistent; the next join reapplies the current upgrade.
+        resetInventoryToVanilla(event.getPlayer());
+    }
+
+    private void scheduleRefresh(Player player, boolean compact) {
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (player.isOnline() && isEnabled()) {
+                refreshPlayer(player, compact);
+            }
+        });
+    }
+
+    /**
+     * Refresh metadata on existing items and split stacks that exceed this player's current limit.
+     * Compaction is only requested after pickup/join/purchase/admin changes, not after every click,
+     * so a player can deliberately split and sort stacks without the plugin instantly recombining them.
+     */
+    private void refreshPlayer(Player player, boolean compact) {
+        if (!player.isOnline()) {
+            return;
+        }
+        boolean changed = false;
+        preparePlayerInventory(player);
+        PlayerInventory inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
+        if (player.getOpenInventory() != null) {
+            prepareStorageInventory(player.getOpenInventory().getTopInventory());
+        }
+
+        // First normalize metadata on every player-inventory slot so isSimilar() compares
+        // the same stack-size component for otherwise identical items.
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack item = contents[slot];
+            if (!isEmpty(item) && applyPlayerStackLimit(player, item)) {
+                inventory.setItem(slot, item);
+                changed = true;
+            }
+        }
+
+        changed |= normalizeStorageOverflow(player);
+        if (compact) {
+            changed |= compactStorage(player);
+        }
+        changed |= normalizeCursor(player);
+
+        if (changed) {
+            player.updateInventory();
+        }
+    }
+
+    private boolean normalizeStorageOverflow(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        boolean changed = false;
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (isEmpty(stack)) {
+                continue;
+            }
+            int allowed = getAllowedStack(player, stack);
+            if (stack.getAmount() > allowed) {
+                int overflow = stack.getAmount() - allowed;
+                stack.setAmount(allowed);
+                inventory.setItem(slot, stack);
+                insertOrDrop(player, stack.clone(), overflow);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private boolean compactStorage(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        boolean changed = false;
+        for (int i = 0; i < 36; i++) {
+            ItemStack first = inventory.getItem(i);
+            if (isEmpty(first)) {
+                continue;
+            }
+            int max = getAllowedStack(player, first);
+            for (int j = i + 1; j < 36 && first.getAmount() < max; j++) {
+                ItemStack second = inventory.getItem(j);
+                if (isEmpty(second) || !first.isSimilar(second)) {
+                    continue;
+                }
+                int move = Math.min(max - first.getAmount(), second.getAmount());
+                if (move <= 0) {
+                    continue;
+                }
+                first.setAmount(first.getAmount() + move);
+                second.setAmount(second.getAmount() - move);
+                inventory.setItem(i, first);
+                inventory.setItem(j, isEmpty(second) ? null : second);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private boolean normalizeCursor(Player player) {
+        ItemStack cursor = player.getItemOnCursor();
+        if (isEmpty(cursor)) {
+            return false;
+        }
+        boolean changed = applyPlayerStackLimit(player, cursor);
+        int allowed = getAllowedStack(player, cursor);
+        if (cursor.getAmount() <= allowed) {
+            if (changed) {
+                player.setItemOnCursor(cursor);
+            }
+            return changed;
+        }
+
+        int overflow = cursor.getAmount() - allowed;
+        cursor.setAmount(allowed);
+        player.setItemOnCursor(cursor);
+        insertOrDrop(player, cursor.clone(), overflow);
+        return true;
+    }
+
+    /** Fill similar stacks and empty storage slots, then drop only any genuine remainder. */
+    private void insertOrDrop(Player player, ItemStack template, int amount) {
+        PlayerInventory inventory = player.getInventory();
+        int max = getAllowedStack(player, template);
+        int remaining = amount;
+
+        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
+            ItemStack target = inventory.getItem(slot);
+            if (isEmpty(target) || !target.isSimilar(template)) {
+                continue;
+            }
+            int room = max - target.getAmount();
+            if (room <= 0) {
+                continue;
+            }
+            int move = Math.min(room, remaining);
+            target.setAmount(target.getAmount() + move);
+            inventory.setItem(slot, target);
+            remaining -= move;
+        }
+
+        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
+            if (!isEmpty(inventory.getItem(slot))) {
+                continue;
+            }
+            int put = Math.min(max, remaining);
+            ItemStack part = template.clone();
+            part.setAmount(put);
+            applyPlayerStackLimit(player, part);
+            inventory.setItem(slot, part);
+            remaining -= put;
+        }
+
+        while (remaining > 0) {
+            int put = Math.min(max, remaining);
+            ItemStack part = template.clone();
+            part.setAmount(put);
+            applyPlayerStackLimit(player, part);
+            Item dropped = player.getWorld().dropItemNaturally(player.getLocation(), part);
+            dropped.setPickupDelay(10);
+            remaining -= put;
+        }
+    }
+
+    private void resetInventoryToVanilla(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack item = contents[slot];
+            if (isEmpty(item)) {
+                continue;
+            }
+            ItemMeta meta = item.getItemMeta();
+            if (meta != null && meta.hasMaxStackSize()) {
+                meta.setMaxStackSize(null);
+                item.setItemMeta(meta);
+                inventory.setItem(slot, item);
+            }
+        }
+
+        // Before a player leaves, split any custom-sized stacks back to vanilla-safe stacks.
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (isEmpty(stack)) {
+                continue;
+            }
+            int vanilla = stack.getType().getMaxStackSize();
+            if (stack.getAmount() > vanilla) {
+                int overflow = stack.getAmount() - vanilla;
+                stack.setAmount(vanilla);
+                inventory.setItem(slot, stack);
+                insertVanillaOrDrop(player, stack.clone(), overflow);
+            }
+        }
+
+        ItemStack cursor = player.getItemOnCursor();
+        if (!isEmpty(cursor)) {
+            ItemMeta meta = cursor.getItemMeta();
+            if (meta != null && meta.hasMaxStackSize()) {
+                meta.setMaxStackSize(null);
+                cursor.setItemMeta(meta);
+            }
+            int vanilla = cursor.getType().getMaxStackSize();
+            if (cursor.getAmount() > vanilla) {
+                int overflow = cursor.getAmount() - vanilla;
+                cursor.setAmount(vanilla);
+                insertVanillaOrDrop(player, cursor.clone(), overflow);
+            }
+            player.setItemOnCursor(cursor);
+        }
+    }
+
+    private void insertVanillaOrDrop(Player player, ItemStack template, int amount) {
+        PlayerInventory inventory = player.getInventory();
+        int max = template.getType().getMaxStackSize();
+        int remaining = amount;
+
+        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
+            ItemStack target = inventory.getItem(slot);
+            if (isEmpty(target) || !target.isSimilar(template)) {
+                continue;
+            }
+            int room = max - target.getAmount();
+            if (room <= 0) continue;
+            int move = Math.min(room, remaining);
+            target.setAmount(target.getAmount() + move);
+            inventory.setItem(slot, target);
+            remaining -= move;
+        }
+        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
+            if (!isEmpty(inventory.getItem(slot))) continue;
+            int put = Math.min(max, remaining);
+            ItemStack part = template.clone();
+            part.setAmount(put);
+            inventory.setItem(slot, part);
+            remaining -= put;
+        }
+        while (remaining > 0) {
+            int put = Math.min(max, remaining);
+            ItemStack part = template.clone();
+            part.setAmount(put);
+            Item dropped = player.getWorld().dropItemNaturally(player.getLocation(), part);
+            dropped.setPickupDelay(10);
+            remaining -= put;
+        }
+    }
+
+    private int getPackageAmount(int index) {
+        int fallback = PACKAGE_AMOUNTS[index];
+        int configured = getConfig().getInt("packages." + (index + 1) + ".amount", fallback);
+        // Keep the package's configured face value visible. The purchase handler
+        // separately rejects a purchase that would exceed max-bonus-stack.
+        return Math.max(1, Math.min(32, configured));
+    }
+
+    private double getPackagePrice(int index) {
+        double fallback = PACKAGE_PRICES[index];
+        double configured = getConfig().getDouble("packages." + (index + 1) + ".price", fallback);
+        return Math.max(0.0D, configured);
+    }
+
+    private String getPackageOldPrice(int index) {
+        return getConfig().getString("packages." + (index + 1) + ".old-price", "");
+    }
+
+    // ---------- GUI shop ----------
+
+    private static final class ShopHolder implements InventoryHolder {
+        private Inventory inventory;
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+    }
+
+    private void openShop(Player player) {
+        ShopHolder holder = new ShopHolder();
+        Inventory inventory = Bukkit.createInventory(holder, 27, msg("shop.title"));
+        holder.inventory = inventory;
+        int current = getUpgrade(player.getUniqueId());
+        for (int i = 0; i < PACKAGE_AMOUNTS.length; i++) {
+            inventory.setItem(SHOP_SLOTS[i], createPackageItem(i, current));
+        }
+        player.openInventory(inventory);
+    }
+
+    private ItemStack createPackageItem(int index, int current) {
+        int amount = getPackageAmount(index);
+        double price = getPackagePrice(index);
+        ItemStack item = new ItemStack(Material.ANVIL);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(msg("shop.item-name", "amount", amount));
+            List<String> lore = new ArrayList<>();
+            lore.add(msg("shop.lore-current", "current", current, "max", maxBonusStack));
+            String oldPrice = getPackageOldPrice(index);
+            if (oldPrice != null && !oldPrice.isBlank()) {
+                lore.add(msg("shop.lore-old-price", "old_price", oldPrice, "price", economy.format(price)));
+            } else {
+                lore.add(msg("shop.lore-price", "price", economy.format(price)));
+            }
+            lore.add(msg("shop.lore-spacer"));
+            lore.add(msg("shop.lore-click", "amount", amount));
+            meta.setLore(lore);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onShopClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getView().getTopInventory().getHolder() instanceof ShopHolder)) {
+            return;
+        }
+        event.setCancelled(true);
+        if (event.getClickedInventory() == event.getView().getTopInventory()) {
+            handleShopClick(player, event.getRawSlot());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onShopDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof ShopHolder) {
+            event.setCancelled(true);
+        }
+    }
+
+    private void handleShopClick(Player player, int rawSlot) {
+        int packageIndex = -1;
+        for (int i = 0; i < SHOP_SLOTS.length; i++) {
+            if (SHOP_SLOTS[i] == rawSlot) {
+                packageIndex = i;
+                break;
+            }
+        }
+        if (packageIndex < 0) return;
+
+        int add = getPackageAmount(packageIndex);
+        double price = getPackagePrice(packageIndex);
+        int current = getUpgrade(player.getUniqueId());
+
+        if (current + add > maxBonusStack) {
+            player.sendMessage(msg("shop.error-over-cap", "max", maxBonusStack));
+            return;
+        }
+        if (!economy.has(player, price)) {
+            player.sendMessage(msg("shop.error-insufficient-funds"));
+            return;
+        }
+
+        EconomyResponse response = economy.withdrawPlayer(player, price);
+        if (!response.transactionSuccess()) {
+            player.sendMessage(msg("shop.error-withdraw", "error", response.errorMessage));
+            return;
+        }
+
+        int next = current + add;
+        upgrades.put(player.getUniqueId(), next);
+        savePlayerData();
+        scheduleRefresh(player, true);
+        player.sendMessage(msg("shop.purchase-success", "next", next));
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (player.isOnline() && isEnabled()) openShop(player);
+        });
+    }
+
+    // ---------- Admin commands ----------
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("stackshop")) {
+            if (!sender.hasPermission("stackshop.use")) {
+                sender.sendMessage(msg("general.no-permission"));
+                return true;
+            }
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(msg("general.player-only"));
+                return true;
+            }
+            openShop(player);
+            return true;
+        }
+
+        if (!sender.hasPermission("stacklimit.admin")) {
+            sender.sendMessage(msg("general.no-permission"));
+            return true;
+        }
+
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            reloadPluginSettings(sender);
+            return true;
+        }
+
+        if (args.length < 2) {
+            sendAdminHelp(sender);
+            return true;
+        }
+
+        String action = args[0].toLowerCase(Locale.ROOT);
+        OfflinePlayer target = Bukkit.getOfflinePlayer(args[1]);
+        UUID uuid = target.getUniqueId();
+
+        switch (action) {
+            case "view" -> sender.sendMessage(msg("admin.view", "player", safeName(target), "value", getUpgrade(uuid)));
+            case "set" -> {
+                if (args.length < 3) {
+                    sender.sendMessage(msg("admin.usage-set"));
+                    return true;
+                }
+                int value;
+                try {
+                    value = Integer.parseInt(args[2]);
+                } catch (NumberFormatException exception) {
+                    sender.sendMessage(msg("admin.invalid-number"));
+                    return true;
+                }
+                if (value < 0 || value > maxBonusStack) {
+                    sender.sendMessage(msg("admin.value-out-of-range", "max", maxBonusStack));
+                    return true;
+                }
+                if (value == 0) upgrades.remove(uuid); else upgrades.put(uuid, value);
+                savePlayerData();
+                Player online = Bukkit.getPlayer(uuid);
+                if (online != null) scheduleRefresh(online, true);
+                sender.sendMessage(msg("admin.set-success", "player", safeName(target), "value", value));
+            }
+            case "reset" -> {
+                upgrades.remove(uuid);
+                savePlayerData();
+                Player online = Bukkit.getPlayer(uuid);
+                if (online != null) scheduleRefresh(online, true);
+                sender.sendMessage(msg("admin.reset-success", "player", safeName(target)));
+            }
+            default -> sendAdminHelp(sender);
+        }
+        return true;
+    }
+
+    /** Reload configuration only; never discard or reload the in-memory purchase data. */
+    private void reloadPluginSettings(CommandSender sender) {
+        reloadConfig();
+        loadMessages();
+
+        maxBonusStack = Math.max(0, Math.min(32, getConfig().getInt("max-bonus-stack", 32)));
+        containerMaxStackSize = Math.max(64,
+                Math.min(99, getConfig().getInt("container-max-stack-size", 99)));
+
+        // Apply the new refresh interval without registering duplicate repeating tasks.
+        startRefreshTask();
+
+        int onlineCount = 0;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            onlineCount++;
+            scheduleRefresh(player, true);
+
+            // If the player currently has the StackLimit shop open, rebuild it with new prices/lore.
+            if (player.getOpenInventory().getTopInventory().getHolder() instanceof ShopHolder) {
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (player.isOnline() && isEnabled()) {
+                        openShop(player);
+                    }
+                });
+            }
+        }
+
+        getLogger().info(rawMessage("log.configuration-reloaded", "max_bonus", maxBonusStack,
+                "container_max", containerMaxStackSize, "online", onlineCount));
+        sender.sendMessage(msg("reload.success"));
+        sender.sendMessage(msg("reload.details", "max_bonus", maxBonusStack,
+                "container_max", containerMaxStackSize, "online", onlineCount));
+        sender.sendMessage(msg("reload.data-preserved"));
+    }
+
+    /** Load the separately customizable messages.yml file. */
+    private void loadMessages() {
+        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
+            getLogger().warning(rawMessage("log.messages-folder-failed"));
+        }
+        messagesFile = new File(getDataFolder(), "messages.yml");
+        if (!messagesFile.exists()) {
+            saveResource("messages.yml", false);
+        }
+        messages = YamlConfiguration.loadConfiguration(messagesFile);
+    }
+
+    /** Return a raw configured string with %placeholder% substitutions. */
+    private String rawMessage(String path, Object... replacements) {
+        String value = messages == null ? null : messages.getString(path);
+        if (value == null) {
+            value = "[Missing messages.yml key: " + path + "]";
+        }
+        String prefix = messages == null ? "" : messages.getString("prefix", "");
+        value = value.replace("%prefix%", prefix == null ? "" : prefix);
+        for (int i = 0; i + 1 < replacements.length; i += 2) {
+            value = value.replace("%" + replacements[i] + "%", String.valueOf(replacements[i + 1]));
+        }
+        return value;
+    }
+
+    /** Return a configured message with legacy '&' color codes translated. */
+    private String msg(String path, Object... replacements) {
+        return color(rawMessage(path, replacements));
+    }
+
+    private String safeName(OfflinePlayer player) {
+        return player.getName() == null ? player.getUniqueId().toString() : player.getName();
+    }
+
+    private void sendAdminHelp(CommandSender sender) {
+        sender.sendMessage(msg("admin.help-title"));
+        sender.sendMessage(msg("admin.help-reload"));
+        sender.sendMessage(msg("admin.help-view"));
+        sender.sendMessage(msg("admin.help-set"));
+        sender.sendMessage(msg("admin.help-reset"));
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (!command.getName().equalsIgnoreCase("stackadmin")) return List.of();
+        if (!sender.hasPermission("stacklimit.admin")) return List.of();
+        if (args.length == 1) {
+            return List.of("reload", "view", "set", "reset").stream()
+                    .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+        }
+        if (args.length == 2) {
+            return Bukkit.getOnlinePlayers().stream().map(Player::getName)
+                    .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("set")) {
+            return List.of("0", "1", "4", "8", "16", "32").stream()
+                    .filter(s -> s.startsWith(args[2])).toList();
+        }
+        return List.of();
+    }
+
+    private boolean isEmpty(ItemStack item) {
+        return item == null || item.getType().isAir() || item.getAmount() <= 0;
+    }
+
+    private String color(String text) {
+        return ChatColor.translateAlternateColorCodes('&', text);
+    }
+}
