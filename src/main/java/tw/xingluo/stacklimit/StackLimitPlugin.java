@@ -1,4 +1,4 @@
-﻿package tw.xingluo.stacklimit;
+package tw.xingluo.stacklimit;
 
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
