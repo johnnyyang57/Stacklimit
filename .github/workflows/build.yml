@@ -5,10 +5,11 @@ on:
     branches:
       - main
     tags:
-      - "v*"
+      - 'v*'
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,26 +17,26 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Setup Java 25
+      - name: Set up Java 25
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: '25'
           cache: maven
 
       - name: Build with Maven
-        run: mvn -B --no-transfer-progress clean verify
+        run: mvn --batch-mode --no-transfer-progress clean verify
 
-      - name: Verify build output
+      - name: Verify JAR output
+        shell: bash
         run: |
-          echo "Contents of target/:"
+          echo 'Maven output:'
           ls -lah target
-          test -f target/StackLimit.jar
+          test -s target/StackLimit.jar
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
@@ -43,6 +44,7 @@ jobs:
           name: StackLimit-${{ github.ref_name }}
           path: target/StackLimit.jar
           if-no-files-found: error
+          retention-days: 30
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

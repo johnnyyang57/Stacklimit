@@ -1,4 +1,4 @@
-package tw.xingluo.stacklimit;
+﻿package tw.xingluo.stacklimit;
 
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
@@ -1038,3 +1038,4 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         return ChatColor.translateAlternateColorCodes('&', text);
     }
 }
+

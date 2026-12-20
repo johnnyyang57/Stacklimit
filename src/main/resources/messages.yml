@@ -1,44 +1,44 @@
-# StackLimit 1.0.2 - all plugin messages are customizable here.
+﻿# StackLimit 1.0.2 - all plugin messages are customizable here.
 # Color codes use '&' (example: &aGreen). Placeholders are described in README.md.
 # Apply edits with: /stackadmin reload
 
 prefix: "&8[&bStackLimit&8] &r"
 
 general:
-  no-permission: "%prefix%&c你沒有權限使用此指令。"
-  player-only: "%prefix%&c只有玩家可以使用此指令。"
+  no-permission: "%prefix%&c雿????蝙?冽迨?誘??
+  player-only: "%prefix%&c?芣??拙振?臭誑雿輻甇斗?隞扎?
 
 shop:
-  title: "&8堆疊上限升級商店"
-  item-name: "&a&l升級 +%amount% 堆疊上限"
-  lore-current: "&7目前額外堆疊數：&e+%current% &7/ +%max%"
-  lore-old-price: "&7升級費用：&c&m%old_price%&r &a%price%"
-  lore-price: "&7升級費用：&a%price%"
+  title: "&8??銝?????"
+  item-name: "&a&l?? +%amount% ??銝?"
+  lore-current: "&7?桀?憿????賂?&e+%current% &7/ +%max%"
+  lore-old-price: "&7??鞎餌嚗?c&m%old_price%&r &a%price%"
+  lore-price: "&7??鞎餌嚗?a%price%"
   lore-spacer: ""
-  lore-click: "&e[點擊購買 +%amount%]"
-  error-over-cap: "%prefix%&c購買後將超過最高升級上限 (+%max%)！"
-  error-insufficient-funds: "%prefix%&c你的金錢不足！"
-  error-withdraw: "%prefix%&c扣款失敗：%error%"
-  purchase-success: "%prefix%&a升級成功！目前額外堆疊上限：&e+%next%"
+  lore-click: "&e[暺?鞈潸眺 +%amount%]"
+  error-over-cap: "%prefix%&c鞈潸眺敺?頞??擃?蝝???(+%max%)嚗?
+  error-insufficient-funds: "%prefix%&c雿??銝雲嚗?
+  error-withdraw: "%prefix%&c??狡憭望?嚗?error%"
+  purchase-success: "%prefix%&a????嚗??憭?????&e+%next%"
 
 admin:
-  help-title: "%prefix%&e=== 管理員堆疊資料管理 ==="
-  help-reload: "%prefix%&a/stackadmin reload &7- 重新載入 config.yml 與 messages.yml"
-  help-update: "%prefix%&a/stackadmin update &7- 檢查 GitHub 新版本"
-  help-view: "%prefix%&a/stackadmin view <玩家> &7- 查看玩家數據"
-  help-set: "%prefix%&a/stackadmin set <玩家> <數值> &7- 修改玩家數據"
-  help-reset: "%prefix%&a/stackadmin reset <玩家> &7- 重置玩家數據"
-  view: "%prefix%&a玩家 &e%player% &a目前的堆疊升級數據：&e+%value%"
-  usage-set: "%prefix%&c格式：/stackadmin set <玩家> <數字>"
-  invalid-number: "%prefix%&c數值必須是整數。"
-  value-out-of-range: "%prefix%&c數值必須介於 0 到 %max%。"
-  set-success: "%prefix%&a已將玩家 &e%player% &a的堆疊升級數據修改為：&e+%value%"
-  reset-success: "%prefix%&a已重置玩家 &e%player% &a的堆疊升級數據！"
+  help-title: "%prefix%&e=== 蝞∠??∪????恣??==="
+  help-reload: "%prefix%&a/stackadmin reload &7- ?頛 config.yml ??messages.yml"
+  help-update: "%prefix%&a/stackadmin update &7- 瑼Ｘ GitHub ?啁???
+  help-view: "%prefix%&a/stackadmin view <?拙振> &7- ?亦??拙振?豢?"
+  help-set: "%prefix%&a/stackadmin set <?拙振> <?詨? &7- 靽格?拙振?豢?"
+  help-reset: "%prefix%&a/stackadmin reset <?拙振> &7- ?蔭?拙振?豢?"
+  view: "%prefix%&a?拙振 &e%player% &a?桀?????蝝??&e+%value%"
+  usage-set: "%prefix%&c?澆?嚗?stackadmin set <?拙振> <?詨?>"
+  invalid-number: "%prefix%&c?詨澆???湔??
+  value-out-of-range: "%prefix%&c?詨澆?????0 ??%max%??
+  set-success: "%prefix%&a撌脣??拙振 &e%player% &a????蝝?耨?寧嚗?e+%value%"
+  reset-success: "%prefix%&a撌脤?蝵桃摰?&e%player% &a????蝝??"
 
 reload:
-  success: "%prefix%&aStackLimit 設定及訊息已重新載入！"
-  details: "%prefix%&7最高額外堆疊：&e+%max_bonus% &7| 容器上限：&e%container_max% &7| 已排程更新玩家：&e%online%"
-  data-preserved: "%prefix%&8玩家已購買的升級資料不會被清除。"
+  success: "%prefix%&aStackLimit 閮剖????臬歇?頛嚗?
+  details: "%prefix%&7?擃?憭???&e+%max_bonus% &7| 摰孵銝?嚗?e%container_max% &7| 撌脫?蝔?啁摰塚?&e%online%"
+  data-preserved: "%prefix%&8?拙振撌脰頃鞎瑞???鞈?銝?鋡急??扎?
 
 # Server console log messages. These are also customizable.
 log:
@@ -54,14 +54,15 @@ log:
   configuration-reloaded: "Configuration and messages reloaded. Max bonus: +%max_bonus%, container max: %container_max%, online players scheduled: %online%."
 
 update:
-  disabled: "%prefix%&cGitHub 更新檢查已停用。"
-  check-started: "%prefix%&7正在檢查 GitHub 更新..."
-  check-running: "%prefix%&e更新檢查已在執行中。"
-  no-release: "%prefix%&eGitHub 尚未發布正式 Release。"
-  up-to-date: "%prefix%&a目前已是最新版本：&e%version%"
-  available: "%prefix%&a發現新版：&e%latest% &7（目前：%current%）"
-  asset-missing: "%prefix%&cRelease %latest% 缺少 StackLimit.jar。"
-  checksum-missing: "%prefix%&cRelease %latest% 缺少 SHA-256 校驗檔，已取消下載。"
-  downloaded: "%prefix%&a已驗證並下載 %latest%。請完整重啟伺服器套用更新。"
-  download-failed: "%prefix%&c下載更新失敗：%error%"
-  check-failed: "%prefix%&c檢查 GitHub 更新失敗：%error%"
+  disabled: "%prefix%&cGitHub ?湔瑼Ｘ撌脣??具?
+  check-started: "%prefix%&7甇?瑼Ｘ GitHub ?湔..."
+  check-running: "%prefix%&e?湔瑼Ｘ撌脣?瑁?銝准?
+  no-release: "%prefix%&eGitHub 撠?澆?甇?? Release??
+  up-to-date: "%prefix%&a?桀?撌脫??啁??穿?&e%version%"
+  available: "%prefix%&a?潛?啁?嚗?e%latest% &7嚗??%current%嚗?
+  asset-missing: "%prefix%&cRelease %latest% 蝻箏? StackLimit.jar??
+  checksum-missing: "%prefix%&cRelease %latest% 蝻箏? SHA-256 ?⊿?瑼?撌脣?瘨?頛?
+  downloaded: "%prefix%&a撌脤?霅蒂銝? %latest%??摰??隡箸??典??冽?啜?
+  download-failed: "%prefix%&c銝??湔憭望?嚗?error%"
+  check-failed: "%prefix%&c瑼Ｘ GitHub ?湔憭望?嚗?error%"
+

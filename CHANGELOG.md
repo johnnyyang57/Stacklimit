@@ -1,13 +1,18 @@
 # Changelog
 
-## 1.0.2
-- Add StackLimit pre-processing for JMC AutoPickup 1.3 block, mob and fishing pickup paths.
-- Add reproducible AutoPickup 1.3 source patch that keeps Inventory#addItem leftovers and no longer treats firstEmpty() as the only capacity test.
-- Build StackLimit and the patched AutoPickup compatibility JAR in GitHub Actions.
-- Publish SHA-256 checksums and the upstream AutoPickup MIT license with GitHub Releases.
-- Retain GitHub Release update checking and stage verified StackLimit updates in Paper's plugins/update directory.
-- Add StackLimitItemMatcher API helper for shop plugins that need to ignore only an expanded max_stack_size component while comparing items.
-- Keep the existing 1.0.1 tag/release; this version is 1.0.2.
+## 1.0.2 — release preparation (not yet published)
 
-## 1.0.0
-- Initial public version.
+### Included in this preparation
+- Correct GitHub Actions artifact path to match the current POM output: `target/StackLimit.jar`.
+- Add manual `workflow_dispatch` builds.
+- Add an explicit non-empty JAR output check before artifact upload.
+- Align plugin metadata, messages and documentation to version 1.0.2 when the apply script runs.
+- Document verified features and compatibility limitations honestly.
+
+### Not yet implemented / not verified
+- Dedicated JMC AutoPickup integration for direct inventory insertion paths.
+- Integration with the server's third-party buyback/shop item matcher.
+- In-game GitHub update checker and safe update download.
+- Runtime tests on Paper 26.3 and 26.4.
+
+Do not publish this as a release claiming those fixes are complete.
