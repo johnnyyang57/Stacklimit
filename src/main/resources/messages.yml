@@ -1,4 +1,4 @@
-# StackLimit 1.0.0 - all plugin messages are customizable here.
+# StackLimit 1.0.2 - all plugin messages are customizable here.
 # Color codes use '&' (example: &aGreen). Placeholders are described in README.md.
 # Apply edits with: /stackadmin reload
 
@@ -24,6 +24,7 @@ shop:
 admin:
   help-title: "%prefix%&e=== 管理員堆疊資料管理 ==="
   help-reload: "%prefix%&a/stackadmin reload &7- 重新載入 config.yml 與 messages.yml"
+  help-update: "%prefix%&a/stackadmin update &7- 檢查 GitHub 新版本"
   help-view: "%prefix%&a/stackadmin view <玩家> &7- 查看玩家數據"
   help-set: "%prefix%&a/stackadmin set <玩家> <數值> &7- 修改玩家數據"
   help-reset: "%prefix%&a/stackadmin reset <玩家> &7- 重置玩家數據"
@@ -42,7 +43,7 @@ reload:
 # Server console log messages. These are also customizable.
 log:
   vault-missing: "Vault economy service was not found. Check Vault and your economy provider. Disabling StackLimit."
-  enabled: "StackLimit 1.0.0 enabled. Extra stack cap: +%max_bonus%."
+  enabled: "StackLimit 1.0.2 enabled. Extra stack cap: +%max_bonus%."
   storage-mode: "Using Paper max_stack_size components and expandable storage inventories; native inventory actions are not cancelled."
   disabled: "StackLimit disabled; player upgrade data saved."
   command-missing: "plugin.yml is missing command definition: %command%"
@@ -51,3 +52,16 @@ log:
   invalid-uuid: "Ignoring invalid player UUID: %uuid%"
   save-data-failed: "Failed to save player stack data: %error%"
   configuration-reloaded: "Configuration and messages reloaded. Max bonus: +%max_bonus%, container max: %container_max%, online players scheduled: %online%."
+
+update:
+  disabled: "%prefix%&cGitHub 更新檢查已停用。"
+  check-started: "%prefix%&7正在檢查 GitHub 更新..."
+  check-running: "%prefix%&e更新檢查已在執行中。"
+  no-release: "%prefix%&eGitHub 尚未發布正式 Release。"
+  up-to-date: "%prefix%&a目前已是最新版本：&e%version%"
+  available: "%prefix%&a發現新版：&e%latest% &7（目前：%current%）"
+  asset-missing: "%prefix%&cRelease %latest% 缺少 StackLimit.jar。"
+  checksum-missing: "%prefix%&cRelease %latest% 缺少 SHA-256 校驗檔，已取消下載。"
+  downloaded: "%prefix%&a已驗證並下載 %latest%。請完整重啟伺服器套用更新。"
+  download-failed: "%prefix%&c下載更新失敗：%error%"
+  check-failed: "%prefix%&c檢查 GitHub 更新失敗：%error%"

@@ -5,6 +5,7 @@ import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
+import org.bukkit.Location;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.OfflinePlayer;
@@ -15,11 +16,14 @@ import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
@@ -27,6 +31,7 @@ import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
@@ -42,6 +47,7 @@ import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +55,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * StackLimit 1.0.0
+ * StackLimit 1.0.2
  *
  * Key implementation detail:
  * Paper 1.20.5+ exposes ItemMeta#setMaxStackSize(Integer). The component is
@@ -72,6 +78,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     private int maxBonusStack;
     private int containerMaxStackSize;
     private BukkitTask refreshTask;
+    private UpdateChecker updateChecker;
 
     @Override
     public void onEnable() {
@@ -93,6 +100,8 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         Bukkit.getPluginManager().registerEvents(this, this);
 
         startRefreshTask();
+        updateChecker = new UpdateChecker(this);
+        updateChecker.start();
 
         // Also handles plugin-manager hot re-enable while players are online.
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -110,7 +119,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             refreshTask = null;
         }
 
-        long interval = Math.max(20L, getConfig().getLong("refresh-interval-ticks", 20L));
+        long interval = Math.max(20L, getConfig().getLong("refresh-interval-ticks", 100L));
         refreshTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 // Catch items introduced by /give or other plugins, not only purchase/pickup events.
@@ -122,6 +131,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     @Override
     public void onDisable() {
         savePlayerData();
+        if (updateChecker != null) {
+            updateChecker.stop();
+            updateChecker = null;
+        }
         economy = null;
         // Bukkit automatically cancels this plugin's scheduled tasks and unregisters its listeners.
         getLogger().info(rawMessage("log.disabled"));
@@ -206,36 +219,33 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (vanilla <= 1) {
             return 1;
         }
-        // ItemMeta#setMaxStackSize accepts 1..99. With the configured +32,
-        // vanilla 64 becomes 96 and vanilla 16 becomes 48.
+
+        ItemMeta meta = item.getItemMeta();
+        // An explicit component may belong to another plugin or may have been
+        // persisted when this stack was stored. Treat it as authoritative.
+        if (meta != null && meta.hasMaxStackSize()) {
+            return meta.getMaxStackSize();
+        }
         return Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
     }
 
-    /** Apply the player's actual max_stack_size component to one ItemStack. */
+    /** Add this player's upgrade only to items without an explicit max_stack_size component. */
     private boolean applyPlayerStackLimit(Player player, ItemStack item) {
         if (isEmpty(item)) {
             return false;
         }
 
         int vanilla = item.getType().getMaxStackSize();
-        int wanted = vanilla <= 1 ? vanilla : Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null) {
+        if (vanilla <= 1) {
             return false;
         }
-
-        if (wanted == vanilla) {
-            if (!meta.hasMaxStackSize()) {
-                return false;
-            }
-            // Remove our previous custom component when this player has no bonus.
-            meta.setMaxStackSize(null);
-        } else {
-            if (meta.hasMaxStackSize() && meta.getMaxStackSize() == wanted) {
-                return false;
-            }
-            meta.setMaxStackSize(wanted);
+        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null || meta.hasMaxStackSize() || wanted <= vanilla) {
+            // Never remove or overwrite a component owned by this or another plugin.
+            return false;
         }
+        meta.setMaxStackSize(wanted);
         return item.setItemMeta(meta);
     }
 
@@ -263,7 +273,8 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      */
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onStorageOpen(InventoryOpenEvent event) {
-        prepareStorageInventory(event.getInventory());
+        Player player = event.getPlayer() instanceof Player p ? p : null;
+        prepareStorageInventory(event.getInventory(), player);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -276,7 +287,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
 
         // Prepare both inventories before vanilla handles left/right/shift/number-key/double clicks.
-        prepareStorageInventory(event.getView().getTopInventory());
+        prepareStorageInventory(event.getView().getTopInventory(), player);
         applyPlayerInventoryLimits(player);
 
         // Only rewrite an item that is already in the player's inventory. A stack inside
@@ -306,7 +317,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             return;
         }
 
-        prepareStorageInventory(event.getView().getTopInventory());
+        prepareStorageInventory(event.getView().getTopInventory(), player);
         applyPlayerInventoryLimits(player);
 
         ItemStack oldCursor = event.getOldCursor();
@@ -354,7 +365,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      * still determines the actual limit for each stack.
      */
     private void preparePlayerInventory(Player player) {
-        player.getInventory().setMaxStackSize(getUpgrade(player.getUniqueId()) > 0 ? 99 : 64);
+        // The inventory ceiling must be high enough for an expanded ItemStack even if
+        // that stack was stored in a chest and later received by a player with no upgrade.
+        // Ordinary vanilla items remain capped by their own Material max-stack value.
+        player.getInventory().setMaxStackSize(99);
     }
 
     /**
@@ -362,6 +376,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      * This covers normal/double chests, barrels, shulker boxes, hoppers and ender chests.
      */
     private void prepareStorageInventory(Inventory inventory) {
+        prepareStorageInventory(inventory, null);
+    }
+
+    private void prepareStorageInventory(Inventory inventory, Player interactingPlayer) {
         if (inventory == null) {
             return;
         }
@@ -380,8 +398,106 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         boolean realStorage = holder instanceof Container
                 || holder instanceof DoubleChest
                 || type == InventoryType.ENDER_CHEST;
-        if (realStorage && inventory.getMaxStackSize() != containerMaxStackSize) {
+        if (!realStorage) {
+            return;
+        }
+        if (inventory.getMaxStackSize() != containerMaxStackSize) {
             inventory.setMaxStackSize(containerMaxStackSize);
+        }
+
+        // Before native click/drag handling, align existing contents with the active
+        // player's allowance. A chest's pre-existing 64-stack must carry the same
+        // max_stack_size component as the incoming 80-stack to be natively mergeable.
+        if (interactingPlayer != null) {
+            ItemStack[] contents = inventory.getContents();
+            for (int slot = 0; slot < contents.length; slot++) {
+                ItemStack stack = contents[slot];
+                if (!isEmpty(stack) && applyPlayerStackLimit(interactingPlayer, stack)) {
+                    inventory.setItem(slot, stack);
+                }
+            }
+        }
+    }
+
+    private boolean isJmcAutoPickupEnabled() {
+        org.bukkit.plugin.Plugin autoPickup = Bukkit.getPluginManager().getPlugin("AutoPickup");
+        return autoPickup != null && autoPickup.isEnabled();
+    }
+
+    /**
+     * JadedMC AutoPickup 1.3 does not use EntityPickupItemEvent for its main paths.
+     * It inserts ItemStacks directly with Inventory#addItem from BlockBreakEvent,
+     * EntityDeathEvent and PlayerFishEvent. Prepare both sides before those calls.
+     * plugin.yml uses loadbefore: AutoPickup so same-priority handlers/tasks run first.
+     */
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onAutoPickupBlockBreak(BlockBreakEvent event) {
+        if (!isJmcAutoPickupEnabled()
+                || event.getPlayer().getGameMode() == org.bukkit.GameMode.CREATIVE) {
+            return;
+        }
+        Player player = event.getPlayer();
+        Location location = event.getBlock().getLocation();
+        // AutoPickup schedules its own collection one tick later. This task is queued
+        // first because StackLimit is declared loadbefore: AutoPickup.
+        Bukkit.getScheduler().runTaskLater(this, () -> prepareAutoPickupEntities(player, location), 1L);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
+    public void onAutoPickupMobDrops(EntityDeathEvent event) {
+        if (!isJmcAutoPickupEnabled()) {
+            return;
+        }
+        Player killer = event.getEntity().getKiller();
+        if (killer == null || event.getEntity() instanceof Player) {
+            return;
+        }
+        prepareAutoPickupInventory(killer, event.getDrops());
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onAutoPickupFishing(PlayerFishEvent event) {
+        if (!isJmcAutoPickupEnabled() || !(event.getCaught() instanceof Item caught)) {
+            return;
+        }
+        Player player = event.getPlayer();
+        Location location = caught.getLocation().clone();
+        // AutoPickup also collects nearby item entities one tick after this event.
+        Bukkit.getScheduler().runTaskLater(this, () -> prepareAutoPickupEntities(player, location), 1L);
+    }
+
+    private void prepareAutoPickupInventory(Player player, Collection<ItemStack> incoming) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        applyPlayerInventoryLimits(player);
+        if (incoming != null) {
+            for (ItemStack stack : incoming) {
+                if (!isEmpty(stack)) {
+                    applyPlayerStackLimit(player, stack);
+                }
+            }
+        }
+        // AutoPickup 1.3 checks firstEmpty() before calling addItem(). Compacting
+        // identical stacks first can free slots and lets addItem compare matching components.
+        if (compactStorage(player)) {
+            player.updateInventory();
+        }
+    }
+
+    private void prepareAutoPickupEntities(Player player, Location center) {
+        if (player == null || !player.isOnline() || center == null || center.getWorld() == null) {
+            return;
+        }
+        prepareAutoPickupInventory(player, List.of());
+        for (Entity entity : center.getWorld().getNearbyEntities(center, 1.0, 1.0, 1.0)) {
+            if (entity instanceof Item dropped) {
+                ItemStack stack = dropped.getItemStack();
+                if (!isEmpty(stack)) {
+                    applyPlayerStackLimit(player, stack);
+                    dropped.setItemStack(stack);
+                }
+            }
         }
     }
 
@@ -421,8 +537,9 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
-        // Keep the saved player inventory consistent; the next join reapplies the current upgrade.
-        resetInventoryToVanilla(event.getPlayer());
+        // Do not strip max_stack_size or split the player's stacks on quit.
+        // That used to mutate unrelated custom item components and could overflow/drop items.
+        savePlayerData();
     }
 
     private void scheduleRefresh(Player player, boolean compact) {
@@ -447,7 +564,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         PlayerInventory inventory = player.getInventory();
         ItemStack[] contents = inventory.getContents();
         if (player.getOpenInventory() != null) {
-            prepareStorageInventory(player.getOpenInventory().getTopInventory());
+            prepareStorageInventory(player.getOpenInventory().getTopInventory(), player);
         }
 
         // First normalize metadata on every player-inventory slot so isSimilar() compares
@@ -578,89 +695,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             ItemStack part = template.clone();
             part.setAmount(put);
             applyPlayerStackLimit(player, part);
-            Item dropped = player.getWorld().dropItemNaturally(player.getLocation(), part);
-            dropped.setPickupDelay(10);
-            remaining -= put;
-        }
-    }
-
-    private void resetInventoryToVanilla(Player player) {
-        PlayerInventory inventory = player.getInventory();
-        ItemStack[] contents = inventory.getContents();
-        for (int slot = 0; slot < contents.length; slot++) {
-            ItemStack item = contents[slot];
-            if (isEmpty(item)) {
-                continue;
-            }
-            ItemMeta meta = item.getItemMeta();
-            if (meta != null && meta.hasMaxStackSize()) {
-                meta.setMaxStackSize(null);
-                item.setItemMeta(meta);
-                inventory.setItem(slot, item);
-            }
-        }
-
-        // Before a player leaves, split any custom-sized stacks back to vanilla-safe stacks.
-        for (int slot = 0; slot < 36; slot++) {
-            ItemStack stack = inventory.getItem(slot);
-            if (isEmpty(stack)) {
-                continue;
-            }
-            int vanilla = stack.getType().getMaxStackSize();
-            if (stack.getAmount() > vanilla) {
-                int overflow = stack.getAmount() - vanilla;
-                stack.setAmount(vanilla);
-                inventory.setItem(slot, stack);
-                insertVanillaOrDrop(player, stack.clone(), overflow);
-            }
-        }
-
-        ItemStack cursor = player.getItemOnCursor();
-        if (!isEmpty(cursor)) {
-            ItemMeta meta = cursor.getItemMeta();
-            if (meta != null && meta.hasMaxStackSize()) {
-                meta.setMaxStackSize(null);
-                cursor.setItemMeta(meta);
-            }
-            int vanilla = cursor.getType().getMaxStackSize();
-            if (cursor.getAmount() > vanilla) {
-                int overflow = cursor.getAmount() - vanilla;
-                cursor.setAmount(vanilla);
-                insertVanillaOrDrop(player, cursor.clone(), overflow);
-            }
-            player.setItemOnCursor(cursor);
-        }
-    }
-
-    private void insertVanillaOrDrop(Player player, ItemStack template, int amount) {
-        PlayerInventory inventory = player.getInventory();
-        int max = template.getType().getMaxStackSize();
-        int remaining = amount;
-
-        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
-            ItemStack target = inventory.getItem(slot);
-            if (isEmpty(target) || !target.isSimilar(template)) {
-                continue;
-            }
-            int room = max - target.getAmount();
-            if (room <= 0) continue;
-            int move = Math.min(room, remaining);
-            target.setAmount(target.getAmount() + move);
-            inventory.setItem(slot, target);
-            remaining -= move;
-        }
-        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
-            if (!isEmpty(inventory.getItem(slot))) continue;
-            int put = Math.min(max, remaining);
-            ItemStack part = template.clone();
-            part.setAmount(put);
-            inventory.setItem(slot, part);
-            remaining -= put;
-        }
-        while (remaining > 0) {
-            int put = Math.min(max, remaining);
-            ItemStack part = template.clone();
-            part.setAmount(put);
             Item dropped = player.getWorld().dropItemNaturally(player.getLocation(), part);
             dropped.setPickupDelay(10);
             remaining -= put;
@@ -816,6 +850,13 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             reloadPluginSettings(sender);
             return true;
         }
+        if (args.length == 1 && args[0].equalsIgnoreCase("update")) {
+            if (updateChecker != null) {
+                sender.sendMessage(msg("update.check-started"));
+                updateChecker.checkNow();
+            }
+            return true;
+        }
 
         if (args.length < 2) {
             sendAdminHelp(sender);
@@ -873,6 +914,9 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
         // Apply the new refresh interval without registering duplicate repeating tasks.
         startRefreshTask();
+        if (updateChecker != null) {
+            updateChecker.restart();
+        }
 
         int onlineCount = 0;
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -928,6 +972,32 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         return color(rawMessage(path, replacements));
     }
 
+    String message(String path, Object... replacements) {
+        return msg(path, replacements);
+    }
+
+    void notifyUpdateAdmins(String path, Object... replacements) {
+        if (!isEnabled()) {
+            return;
+        }
+        try {
+            Bukkit.getScheduler().runTask(this, () -> {
+                String text = msg(path, replacements);
+                getLogger().info(ChatColor.stripColor(text));
+                if (!getConfig().getBoolean("updates.notify-ops", true)) {
+                    return;
+                }
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    if (player.isOp() && player.hasPermission("stacklimit.admin")) {
+                        player.sendMessage(text);
+                    }
+                }
+            });
+        } catch (IllegalStateException ignored) {
+            // The plugin may be disabling while an asynchronous GitHub request finishes.
+        }
+    }
+
     private String safeName(OfflinePlayer player) {
         return player.getName() == null ? player.getUniqueId().toString() : player.getName();
     }
@@ -935,6 +1005,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     private void sendAdminHelp(CommandSender sender) {
         sender.sendMessage(msg("admin.help-title"));
         sender.sendMessage(msg("admin.help-reload"));
+        sender.sendMessage(msg("admin.help-update"));
         sender.sendMessage(msg("admin.help-view"));
         sender.sendMessage(msg("admin.help-set"));
         sender.sendMessage(msg("admin.help-reset"));
@@ -945,7 +1016,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (!command.getName().equalsIgnoreCase("stackadmin")) return List.of();
         if (!sender.hasPermission("stacklimit.admin")) return List.of();
         if (args.length == 1) {
-            return List.of("reload", "view", "set", "reset").stream()
+            return List.of("reload", "update", "view", "set", "reset").stream()
                     .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
         if (args.length == 2) {

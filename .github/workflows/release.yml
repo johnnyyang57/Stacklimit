@@ -1,0 +1,128 @@
+name: StackLimit Build and Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-stacklimit:
+    name: Build StackLimit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout StackLimit
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Build StackLimit
+        run: mvn -B --no-transfer-progress clean verify
+
+      - name: Upload StackLimit JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: stacklimit-jar
+          path: target/StackLimit.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  build-autopickup-compat:
+    name: Build patched JMC AutoPickup 1.3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout StackLimit patch scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream JMC AutoPickup 1.3
+        uses: actions/checkout@v4
+        with:
+          repository: JadedMC/AutoPickup
+          ref: 1.3
+          path: autopickup
+          fetch-depth: 1
+
+      - name: Set up Java 17 for upstream AutoPickup 1.3
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: autopickup/pom.xml
+
+      - name: Patch AutoPickup inventory insertion
+        run: python3 tools/patch_autopickup.py autopickup
+
+      - name: Build patched AutoPickup
+        working-directory: autopickup
+        run: mvn -B --no-transfer-progress clean package
+
+      - name: Stage compatibility JAR and license
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          mapfile -t jars < <(find autopickup/target -maxdepth 1 -type f -name 'AutoPickup-*.jar' ! -name '*sources*' ! -name '*javadoc*' ! -name '*original*')
+          if [ "${#jars[@]}" -ne 1 ]; then
+            echo "Expected exactly one AutoPickup JAR, found ${#jars[@]}" >&2
+            find autopickup/target -maxdepth 1 -type f -name '*.jar' -print >&2
+            exit 1
+          fi
+          cp "${jars[0]}" dist/AutoPickup-StackLimit-Compat.jar
+          cp autopickup/LICENSE.txt dist/AutoPickup-LICENSE.txt
+
+      - name: Upload patched AutoPickup JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: autopickup-compat-jar
+          path: |
+            dist/AutoPickup-StackLimit-Compat.jar
+            dist/AutoPickup-LICENSE.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-stacklimit, build-autopickup-compat]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download StackLimit artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: stacklimit-jar
+          path: dist
+
+      - name: Download AutoPickup compatibility artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: autopickup-compat-jar
+          path: dist
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist
+        run: |
+          sha256sum StackLimit.jar > StackLimit.jar.sha256
+          sha256sum AutoPickup-StackLimit-Compat.jar > AutoPickup-StackLimit-Compat.jar.sha256
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/StackLimit.jar
+            dist/StackLimit.jar.sha256
+            dist/AutoPickup-StackLimit-Compat.jar
+            dist/AutoPickup-StackLimit-Compat.jar.sha256
+            dist/AutoPickup-LICENSE.txt
