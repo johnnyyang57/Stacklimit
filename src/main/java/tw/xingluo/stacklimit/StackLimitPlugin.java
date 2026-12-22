@@ -830,7 +830,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             ItemStack template = stack.clone();
             stack.setAmount(allowed);
             if (!insertOverflow(planned, slot, template, overflow, allowed)) {
-                notifyNoSplitSpace(player);
                 return false; // Do not reduce the source stack unless every item has a destination.
             }
             changed = true;
@@ -885,9 +884,8 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
         int overflow = cursor.getAmount() - allowed;
         PlayerInventory inventory = player.getInventory();
-        ItemStack[] planned = inventory.getStorageContents().clone();
+        ItemStack[] planned = cloneItems(inventory.getStorageContents());
         if (!insertOverflow(planned, -1, cursor, overflow, allowed)) {
-            notifyNoSplitSpace(player);
             player.setItemOnCursor(cursor);
             return false; // Keep the entire cursor stack unchanged; never discard its overflow.
         }
