@@ -347,11 +347,38 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     public void onStorageMove(InventoryMoveItemEvent event) {
         prepareStorageInventory(event.getSource());
         prepareStorageInventory(event.getDestination());
+        ItemStack moving = event.getItem();
+        if (!isEmpty(moving) && moving.getAmount() > moving.getType().getMaxStackSize()) {
+            // The transfer object may have been cloned before the source was normalized.
+            // Cancel this attempt; the next hopper tick will pick up a vanilla-sized stack.
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onStoragePickup(InventoryPickupItemEvent event) {
         prepareStorageInventory(event.getInventory());
+        Item entity = event.getItem();
+        ItemStack stack = entity.getItemStack();
+        if (isEmpty(stack) || stack.getAmount() <= stack.getType().getMaxStackSize()) {
+            return;
+        }
+
+        event.setCancelled(true);
+        stripLegacyStackLimitComponent(stack);
+        int vanilla = stack.getType().getMaxStackSize();
+        int remaining = stack.getAmount() - vanilla;
+        stack.setAmount(vanilla);
+        entity.setItemStack(stack);
+        Location location = entity.getLocation();
+        while (remaining > 0) {
+            int amount = Math.min(vanilla, remaining);
+            ItemStack part = stack.clone();
+            part.setAmount(amount);
+            Item extra = location.getWorld().dropItemNaturally(location, part);
+            extra.setPickupDelay(10);
+            remaining -= amount;
+        }
     }
 
     /** Player inventory slots must be able to hold the expanded per-item limit. */
