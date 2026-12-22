@@ -25,6 +25,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
@@ -32,6 +33,8 @@ import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerFishEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
@@ -55,7 +58,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * StackLimit 1.0.2
+ * StackLimit 1.0.3
  *
  * Key implementation detail:
  * Paper 1.20.5+ exposes ItemMeta#setMaxStackSize(Integer). The component is
@@ -86,7 +89,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         reloadConfig();
         loadMessages();
         maxBonusStack = Math.max(0, Math.min(32, getConfig().getInt("max-bonus-stack", 32)));
-        containerMaxStackSize = Math.max(64, Math.min(99, getConfig().getInt("container-max-stack-size", 99)));
+        containerMaxStackSize = 64;
         loadPlayerData();
 
         if (!setupEconomy()) {
@@ -220,16 +223,26 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             return 1;
         }
 
+        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
         ItemMeta meta = item.getItemMeta();
-        // An explicit component may belong to another plugin or may have been
-        // persisted when this stack was stored. Treat it as authoritative.
         if (meta != null && meta.hasMaxStackSize()) {
-            return meta.getMaxStackSize();
+            int stored = meta.getMaxStackSize();
+            // A component in StackLimit 1.0.2's historical range belongs to the old
+            // implementation; evaluate it against the receiving player's purchase.
+            if (stored > vanilla && stored <= Math.min(99, vanilla + 32)) {
+                return wanted;
+            }
+            return stored;
         }
-        return Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+        return wanted;
     }
 
-    /** Add this player's upgrade only to items without an explicit max_stack_size component. */
+    /**
+     * Apply the current player's limit. StackLimit 1.0.2 did not tag ownership of
+     * its max_stack_size component, so values in its historical vanilla+1..+32
+     * range are migrated to the current player's value (or removed for non-buyers).
+     * Components outside that range are left untouched for other plugins.
+     */
     private boolean applyPlayerStackLimit(Player player, ItemStack item) {
         if (isEmpty(item)) {
             return false;
@@ -241,8 +254,33 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
         int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
         ItemMeta meta = item.getItemMeta();
-        if (meta == null || meta.hasMaxStackSize() || wanted <= vanilla) {
-            // Never remove or overwrite a component owned by this or another plugin.
+        if (meta == null) {
+            return false;
+        }
+
+        if (meta.hasMaxStackSize()) {
+            int existing = meta.getMaxStackSize();
+            int legacyUpperBound = Math.min(99, vanilla + 32);
+            if (existing <= vanilla || existing > legacyUpperBound) {
+                return false; // Preserve explicit components outside StackLimit's historical range.
+            }
+            // Do not lower an over-sized stack's component before its overflow
+            // has been safely placed elsewhere. normalizeStorageOverflow preflights it.
+            if (item.getAmount() > wanted) {
+                return false;
+            }
+            if (wanted <= vanilla) {
+                meta.setMaxStackSize(null);
+                return item.setItemMeta(meta);
+            }
+            if (existing == wanted) {
+                return false;
+            }
+            meta.setMaxStackSize(wanted);
+            return item.setItemMeta(meta);
+        }
+
+        if (wanted <= vanilla) {
             return false;
         }
         meta.setMaxStackSize(wanted);
@@ -273,8 +311,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      */
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onStorageOpen(InventoryOpenEvent event) {
-        Player player = event.getPlayer() instanceof Player p ? p : null;
-        prepareStorageInventory(event.getInventory(), player);
+        prepareStorageInventory(event.getInventory());
+        if (!normalizeStorageInventory(event.getInventory()) && event.getPlayer() instanceof Player player) {
+            player.sendMessage(msg("general.no-space-to-split"));
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -286,26 +326,22 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             return;
         }
 
-        // Prepare both inventories before vanilla handles left/right/shift/number-key/double clicks.
-        prepareStorageInventory(event.getView().getTopInventory(), player);
+        Inventory top = event.getView().getTopInventory();
+        prepareStorageInventory(top);
         applyPlayerInventoryLimits(player);
 
-        // Only rewrite an item that is already in the player's inventory. A stack inside
-        // a chest belongs to storage and must retain the max_stack_size it was stored with.
-        if (event.getClickedInventory() == player.getInventory()) {
+        // A legacy overstack in a full container cannot be split without a free slot.
+        // Block direct interaction with that slot until the player makes room elsewhere.
+        if (event.getClickedInventory() == top) {
             ItemStack clicked = event.getCurrentItem();
-            if (!isEmpty(clicked) && applyPlayerStackLimit(player, clicked)) {
-                event.setCurrentItem(clicked);
+            if (!isEmpty(clicked) && clicked.getAmount() > clicked.getType().getMaxStackSize()) {
+                event.setCancelled(true);
+                player.sendMessage(msg("general.no-space-to-split"));
             }
         }
 
-        ItemStack cursor = event.getView().getCursor();
-        if (!isEmpty(cursor) && applyPlayerStackLimit(player, cursor)) {
-            event.getView().setCursor(cursor);
-        }
-
-        // Native click results (including items moved into/out of a chest) are normalized next tick.
         scheduleRefresh(player, false);
+        scheduleContainerNormalization(top, player);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -317,32 +353,19 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             return;
         }
 
-        prepareStorageInventory(event.getView().getTopInventory(), player);
+        Inventory top = event.getView().getTopInventory();
+        prepareStorageInventory(top);
         applyPlayerInventoryLimits(player);
-
-        ItemStack oldCursor = event.getOldCursor();
-        if (!isEmpty(oldCursor)) {
-            applyPlayerStackLimit(player, oldCursor);
+        // Never let a drag push a legacy overstack from a container into another inventory.
+        if (!isEmpty(event.getOldCursor())
+                && event.getOldCursor().getAmount() > event.getOldCursor().getType().getMaxStackSize()
+                && event.getRawSlots().stream().anyMatch(slot -> slot < top.getSize())) {
+            event.setCancelled(true);
+            player.sendMessage(msg("general.no-space-to-split"));
         }
 
-        // Only apply this player's limit to destinations in the bottom/player inventory.
-        // Proposed stacks destined for a chest keep the cursor stack's component unchanged.
-        int topSize = event.getView().getTopInventory().getSize();
-        for (Map.Entry<Integer, ItemStack> entry : event.getNewItems().entrySet()) {
-            if (entry.getKey() >= topSize) {
-                ItemStack proposed = entry.getValue();
-                if (!isEmpty(proposed)) {
-                    applyPlayerStackLimit(player, proposed);
-                }
-            }
-        }
-
-        ItemStack resultCursor = event.getCursor();
-        if (!isEmpty(resultCursor)) {
-            applyPlayerStackLimit(player, resultCursor);
-            event.setCursor(resultCursor);
-        }
         scheduleRefresh(player, false);
+        scheduleContainerNormalization(top, player);
     }
 
     /**
@@ -353,21 +376,105 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     public void onStorageMove(InventoryMoveItemEvent event) {
         prepareStorageInventory(event.getSource());
         prepareStorageInventory(event.getDestination());
+        ItemStack moving = event.getItem();
+        if (!isEmpty(moving) && moving.getAmount() > moving.getType().getMaxStackSize()) {
+            // The transfer object may have been cloned before the source was normalized.
+            // Cancel this attempt; the next hopper tick will pick up a vanilla-sized stack.
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onStoragePickup(InventoryPickupItemEvent event) {
         prepareStorageInventory(event.getInventory());
+        Item entity = event.getItem();
+        ItemStack stack = entity.getItemStack();
+        if (isEmpty(stack)) {
+            return;
+        }
+        int vanilla = stack.getType().getMaxStackSize();
+        if (stack.getAmount() <= vanilla) {
+            if (stripLegacyStackLimitComponent(stack)) {
+                entity.setItemStack(stack);
+            }
+            return;
+        }
+
+        event.setCancelled(true);
+        splitGroundItemEntity(entity, vanilla, vanilla, true);
     }
 
     /**
-     * The player's own inventory also needs a 99 ceiling; the per-item component
-     * still determines the actual limit for each stack.
+     * Split an oversized ground Item entity without losing items.
+     * The primary stack keeps up to keepAmount items; dropped remainders are
+     * stripped of legacy StackLimit components and chunked at remainderMax.
+     * Returns true if the entity was split.
      */
+    private boolean splitGroundItemEntity(Item entity, int keepAmount, int remainderMax, boolean stripPrimary) {
+        if (entity == null || entity.isDead() || !entity.isValid()) {
+            return false;
+        }
+
+        ItemStack original = entity.getItemStack();
+        if (isEmpty(original) || keepAmount <= 0 || original.getAmount() <= keepAmount) {
+            return false;
+        }
+
+        Location location = entity.getLocation();
+        if (location.getWorld() == null) {
+            return false;
+        }
+
+        int chunkSize = Math.max(1, remainderMax);
+        int originalAmount = original.getAmount();
+        int remaining = originalAmount - keepAmount;
+        ItemStack remainderTemplate = original.clone();
+        stripLegacyStackLimitComponent(remainderTemplate);
+
+        ItemStack primary = original.clone();
+        primary.setAmount(keepAmount);
+        if (stripPrimary) {
+            stripLegacyStackLimitComponent(primary);
+        }
+
+        // Spawn all remainder entities before changing the source entity. If any
+        // spawn fails, remove the partial remainder set and leave the source intact.
+        List<Item> spawned = new ArrayList<>();
+        try {
+            while (remaining > 0) {
+                int amount = Math.min(chunkSize, remaining);
+                ItemStack part = remainderTemplate.clone();
+                part.setAmount(amount);
+                Item extra = location.getWorld().dropItemNaturally(location, part);
+                if (extra == null || !extra.isValid()) {
+                    throw new IllegalStateException("Could not create a remainder item entity");
+                }
+                extra.setPickupDelay(10);
+                spawned.add(extra);
+                remaining -= amount;
+            }
+
+            entity.setItemStack(primary);
+            return true;
+        } catch (RuntimeException exception) {
+            for (Item extra : spawned) {
+                if (extra != null && extra.isValid()) {
+                    extra.remove();
+                }
+            }
+            // Restore the original stack if the source update failed after spawning.
+            if (entity.isValid()) {
+                entity.setItemStack(original);
+            }
+            getLogger().severe("Failed to split oversized ground item; source stack was preserved: "
+                    + exception.getMessage());
+            return false;
+        }
+    }
+
+    /** Player inventory slots must be able to hold the expanded per-item limit. */
     private void preparePlayerInventory(Player player) {
-        // The inventory ceiling must be high enough for an expanded ItemStack even if
-        // that stack was stored in a chest and later received by a player with no upgrade.
-        // Ordinary vanilla items remain capped by their own Material max-stack value.
+        // Keep the player inventory ceiling high enough for up to 64+32 stacks.
         player.getInventory().setMaxStackSize(99);
     }
 
@@ -379,11 +486,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         prepareStorageInventory(inventory, null);
     }
 
-    private void prepareStorageInventory(Inventory inventory, Player interactingPlayer) {
+    private boolean isRealStorageInventory(Inventory inventory) {
         if (inventory == null) {
-            return;
+            return false;
         }
-
         InventoryType type = inventory.getType();
         boolean supportedType = type == InventoryType.CHEST
                 || type == InventoryType.BARREL
@@ -391,31 +497,154 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
                 || type == InventoryType.HOPPER
                 || type == InventoryType.ENDER_CHEST;
         if (!supportedType) {
-            return;
+            return false;
         }
-
         Object holder = inventory.getHolder();
-        boolean realStorage = holder instanceof Container
-                || holder instanceof DoubleChest
+        return holder instanceof Container || holder instanceof DoubleChest
                 || type == InventoryType.ENDER_CHEST;
-        if (!realStorage) {
+    }
+
+    private void prepareStorageInventory(Inventory inventory, Player ignoredInteractingPlayer) {
+        if (!isRealStorageInventory(inventory)) {
             return;
         }
-        if (inventory.getMaxStackSize() != containerMaxStackSize) {
-            inventory.setMaxStackSize(containerMaxStackSize);
+        if (inventory.getMaxStackSize() != 64) {
+            inventory.setMaxStackSize(64);
         }
+        // Stored items never inherit a player's purchased limit. Normalize them to
+        // vanilla item data and split old expanded stacks only after a full preflight.
+        normalizeStorageInventory(inventory);
+    }
 
-        // Before native click/drag handling, align existing contents with the active
-        // player's allowance. A chest's pre-existing 64-stack must carry the same
-        // max_stack_size component as the incoming 80-stack to be natively mergeable.
-        if (interactingPlayer != null) {
-            ItemStack[] contents = inventory.getContents();
-            for (int slot = 0; slot < contents.length; slot++) {
-                ItemStack stack = contents[slot];
-                if (!isEmpty(stack) && applyPlayerStackLimit(interactingPlayer, stack)) {
-                    inventory.setItem(slot, stack);
-                }
+    /**
+     * Migration for StackLimit 1.0.2: that version wrote max_stack_size directly
+     * onto ItemMeta. There is no ownership marker in those items, so the legacy
+     * StackLimit range (vanilla+1 through vanilla+32, max 99) is the only safe
+     * signature available. It is removed from real storage before sorting/moving.
+     */
+    private boolean stripLegacyStackLimitComponent(ItemStack item) {
+        if (isEmpty(item) || item.getType().getMaxStackSize() <= 1) {
+            return false;
+        }
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null || !meta.hasMaxStackSize()) {
+            return false;
+        }
+        int vanilla = item.getType().getMaxStackSize();
+        int stored = meta.getMaxStackSize();
+        int upperBound = Math.min(99, vanilla + 32);
+        if (stored <= vanilla || stored > upperBound) {
+            return false;
+        }
+        meta.setMaxStackSize(null);
+        return item.setItemMeta(meta);
+    }
+
+    private ItemStack[] cloneItems(ItemStack[] source) {
+        ItemStack[] copy = new ItemStack[source.length];
+        for (int slot = 0; slot < source.length; slot++) {
+            copy[slot] = isEmpty(source[slot]) ? null : source[slot].clone();
+        }
+        return copy;
+    }
+
+    private boolean insertOverflow(ItemStack[] contents, int excludedSlot,
+                                   ItemStack template, int amount, int maxStack) {
+        int remaining = amount;
+        for (int slot = 0; slot < contents.length && remaining > 0; slot++) {
+            if (slot == excludedSlot) {
+                continue;
             }
+            ItemStack target = contents[slot];
+            if (isEmpty(target) || !target.isSimilar(template) || target.getAmount() >= maxStack) {
+                continue;
+            }
+            int moved = Math.min(maxStack - target.getAmount(), remaining);
+            target.setAmount(target.getAmount() + moved);
+            remaining -= moved;
+        }
+        for (int slot = 0; slot < contents.length && remaining > 0; slot++) {
+            if (slot == excludedSlot || !isEmpty(contents[slot])) {
+                continue;
+            }
+            int moved = Math.min(maxStack, remaining);
+            ItemStack part = template.clone();
+            part.setAmount(moved);
+            contents[slot] = part;
+            remaining -= moved;
+        }
+        return remaining == 0;
+    }
+
+    private boolean normalizeStorageInventory(Inventory inventory) {
+        if (!isRealStorageInventory(inventory)) {
+            return true;
+        }
+        if (inventory.getMaxStackSize() != 64) {
+            inventory.setMaxStackSize(64);
+        }
+        ItemStack[] planned = cloneItems(inventory.getContents());
+        ItemStack[] safeStripped = cloneItems(inventory.getContents());
+        boolean changed = false;
+        boolean strippedAnySafe = false;
+        for (int slot = 0; slot < planned.length; slot++) {
+            ItemStack stack = planned[slot];
+            if (isEmpty(stack)) {
+                continue;
+            }
+            int vanilla = stack.getType().getMaxStackSize();
+            if (stack.getAmount() <= vanilla && stripLegacyStackLimitComponent(safeStripped[slot])) {
+                strippedAnySafe = true;
+            }
+            if (stripLegacyStackLimitComponent(stack)) {
+                changed = true;
+            }
+        }
+        for (int slot = 0; slot < planned.length; slot++) {
+            ItemStack stack = planned[slot];
+            if (isEmpty(stack)) {
+                continue;
+            }
+            int vanilla = stack.getType().getMaxStackSize();
+            if (stack.getAmount() <= vanilla) {
+                continue;
+            }
+            int overflow = stack.getAmount() - vanilla;
+            ItemStack template = stack.clone();
+            stack.setAmount(vanilla);
+            if (!insertOverflow(planned, slot, template, overflow, vanilla)) {
+                // Keep oversized stacks untouched so nothing is lost, but still strip
+                // legacy components from non-oversized slots so sorters cannot merge them.
+                if (strippedAnySafe) {
+                    inventory.setContents(safeStripped);
+                }
+                return false;
+            }
+            changed = true;
+        }
+        if (changed) {
+            inventory.setContents(planned);
+        }
+        return true;
+    }
+
+    private void scheduleContainerNormalization(Inventory inventory, Player player) {
+        if (!isRealStorageInventory(inventory)) {
+            return;
+        }
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!isEnabled()) {
+                return;
+            }
+            if (!normalizeStorageInventory(inventory) && player != null && player.isOnline()) {
+                player.sendMessage(msg("general.no-space-to-split"));
+            }
+        });
+    }
+
+    private void notifyNoSplitSpace(Player player) {
+        if (player != null && player.isOnline()) {
+            player.sendMessage(msg("general.no-space-to-split"));
         }
     }
 
@@ -474,6 +703,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (incoming != null) {
             for (ItemStack stack : incoming) {
                 if (!isEmpty(stack)) {
+                    stripLegacyStackLimitComponent(stack);
                     applyPlayerStackLimit(player, stack);
                 }
             }
@@ -494,6 +724,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             if (entity instanceof Item dropped) {
                 ItemStack stack = dropped.getItemStack();
                 if (!isEmpty(stack)) {
+                    stripLegacyStackLimitComponent(stack);
                     applyPlayerStackLimit(player, stack);
                     dropped.setItemStack(stack);
                 }
@@ -510,6 +741,24 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         Item itemEntity = event.getItem();
         ItemStack groundStack = itemEntity.getItemStack();
         if (!isEmpty(groundStack)) {
+            int vanilla = groundStack.getType().getMaxStackSize();
+            int allowed = getAllowedStack(player, groundStack);
+            if (allowed > 0 && groundStack.getAmount() > allowed) {
+                // Split on the ground before pickup so a free or lower-tier player
+                // never receives a single oversized slot, even if their inventory is full.
+                event.setCancelled(true);
+                int remainderMax = Math.max(1, vanilla);
+                if (splitGroundItemEntity(itemEntity, allowed, remainderMax, true)) {
+                    ItemStack updated = itemEntity.getItemStack();
+                    if (!isEmpty(updated) && applyPlayerStackLimit(player, updated)) {
+                        itemEntity.setItemStack(updated);
+                    }
+                }
+                scheduleRefresh(player, true);
+                return;
+            }
+            // Migrate old dropped stacks first, then apply only this receiver's upgrade.
+            stripLegacyStackLimitComponent(groundStack);
             applyPlayerStackLimit(player, groundStack);
             itemEntity.setItemStack(groundStack);
         }
@@ -520,8 +769,49 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     public void onDropPrepare(PlayerDropItemEvent event) {
         ItemStack dropped = event.getItemDrop().getItemStack();
         if (!isEmpty(dropped)) {
-            applyPlayerStackLimit(event.getPlayer(), dropped);
-            event.getItemDrop().setItemStack(dropped);
+            // Strip the component only when the amount already fits the vanilla stack;
+            // preserve oversized ground stacks until pickup can safely normalize them.
+            if (dropped.getAmount() <= dropped.getType().getMaxStackSize()) {
+                stripLegacyStackLimitComponent(dropped);
+                event.getItemDrop().setItemStack(dropped);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onCommandCompatibility(PlayerCommandPreprocessEvent event) {
+        Player player = event.getPlayer();
+        scheduleRefresh(player, false);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onInteractCompatibility(PlayerInteractEvent event) {
+        Player player = event.getPlayer();
+        scheduleRefresh(player, false);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onInventoryClickCompatibilityFinish(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player
+                && !(event.getView().getTopInventory().getHolder() instanceof ShopHolder)) {
+            scheduleContainerNormalization(event.getView().getTopInventory(), player);
+            scheduleRefresh(player, false);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onInventoryDragCompatibilityFinish(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player
+                && !(event.getView().getTopInventory().getHolder() instanceof ShopHolder)) {
+            scheduleContainerNormalization(event.getView().getTopInventory(), player);
+            scheduleRefresh(player, false);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onInventoryCloseNormalize(InventoryCloseEvent event) {
+        if (event.getPlayer() instanceof Player player) {
+            scheduleContainerNormalization(event.getInventory(), player);
         }
     }
 
@@ -537,8 +827,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
-        // Do not strip max_stack_size or split the player's stacks on quit.
-        // That used to mutate unrelated custom item components and could overflow/drop items.
+        // Purchased upgrade data is persistent; item limits are refreshed on next join.
         savePlayerData();
     }
 
@@ -551,9 +840,9 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     }
 
     /**
-     * Refresh metadata on existing items and split stacks that exceed this player's current limit.
-     * Compaction is only requested after pickup/join/purchase/admin changes, not after every click,
-     * so a player can deliberately split and sort stacks without the plugin instantly recombining them.
+     * Refresh player-owned items and split stacks that exceed this player's current limit.
+     * Container normalization is handled by inventory open/click/drag and hopper events, not here.
+     * Compaction is only requested after pickup/join/purchase/admin changes.
      */
     private void refreshPlayer(Player player, boolean compact) {
         if (!player.isOnline()) {
@@ -563,10 +852,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         preparePlayerInventory(player);
         PlayerInventory inventory = player.getInventory();
         ItemStack[] contents = inventory.getContents();
-        if (player.getOpenInventory() != null) {
-            prepareStorageInventory(player.getOpenInventory().getTopInventory(), player);
-        }
-
         // First normalize metadata on every player-inventory slot so isSimilar() compares
         // the same stack-size component for otherwise identical items.
         for (int slot = 0; slot < contents.length; slot++) {
@@ -590,22 +875,60 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
     private boolean normalizeStorageOverflow(Player player) {
         PlayerInventory inventory = player.getInventory();
+        ItemStack[] planned = cloneItems(inventory.getStorageContents());
         boolean changed = false;
-        for (int slot = 0; slot < 36; slot++) {
-            ItemStack stack = inventory.getItem(slot);
+        for (int slot = 0; slot < planned.length; slot++) {
+            ItemStack stack = planned[slot];
             if (isEmpty(stack)) {
                 continue;
             }
             int allowed = getAllowedStack(player, stack);
-            if (stack.getAmount() > allowed) {
-                int overflow = stack.getAmount() - allowed;
-                stack.setAmount(allowed);
-                inventory.setItem(slot, stack);
-                insertOrDrop(player, stack.clone(), overflow);
+            if (stack.getAmount() <= allowed) {
+                if (applyPlayerStackLimit(player, stack)) {
+                    changed = true;
+                }
+                continue;
+            }
+            int overflow = stack.getAmount() - allowed;
+            stack.setAmount(allowed);
+            applyPlayerStackLimit(player, stack);
+            ItemStack template = stack.clone();
+            if (!insertOverflow(planned, slot, template, overflow, allowed)) {
+                return false; // Do not reduce the source stack unless every item has a destination.
+            }
+            changed = true;
+        }
+
+        ItemStack offhand = inventory.getItemInOffHand();
+        ItemStack plannedOffhand = null;
+        boolean offhandChanged = false;
+        if (!isEmpty(offhand)) {
+            plannedOffhand = offhand.clone();
+            int allowed = getAllowedStack(player, plannedOffhand);
+            if (plannedOffhand.getAmount() <= allowed) {
+                if (applyPlayerStackLimit(player, plannedOffhand)) {
+                    offhandChanged = true;
+                }
+            } else {
+                int overflow = plannedOffhand.getAmount() - allowed;
+                plannedOffhand.setAmount(allowed);
+                applyPlayerStackLimit(player, plannedOffhand);
+                ItemStack template = plannedOffhand.clone();
+                if (!insertOverflow(planned, -1, template, overflow, allowed)) {
+                    return false; // Keep storage and offhand unchanged unless every item fits.
+                }
+                offhandChanged = true;
                 changed = true;
             }
         }
-        return changed;
+
+        if (changed) {
+            inventory.setStorageContents(planned);
+        }
+        if (offhandChanged) {
+            inventory.setItemInOffHand(plannedOffhand);
+        }
+        return changed || offhandChanged;
     }
 
     private boolean compactStorage(Player player) {
@@ -651,54 +974,18 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
 
         int overflow = cursor.getAmount() - allowed;
-        cursor.setAmount(allowed);
-        player.setItemOnCursor(cursor);
-        insertOrDrop(player, cursor.clone(), overflow);
-        return true;
-    }
-
-    /** Fill similar stacks and empty storage slots, then drop only any genuine remainder. */
-    private void insertOrDrop(Player player, ItemStack template, int amount) {
         PlayerInventory inventory = player.getInventory();
-        int max = getAllowedStack(player, template);
-        int remaining = amount;
-
-        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
-            ItemStack target = inventory.getItem(slot);
-            if (isEmpty(target) || !target.isSimilar(template)) {
-                continue;
-            }
-            int room = max - target.getAmount();
-            if (room <= 0) {
-                continue;
-            }
-            int move = Math.min(room, remaining);
-            target.setAmount(target.getAmount() + move);
-            inventory.setItem(slot, target);
-            remaining -= move;
+        ItemStack[] planned = cloneItems(inventory.getStorageContents());
+        ItemStack normalizedCursor = cursor.clone();
+        normalizedCursor.setAmount(allowed);
+        applyPlayerStackLimit(player, normalizedCursor);
+        if (!insertOverflow(planned, -1, normalizedCursor, overflow, allowed)) {
+            player.setItemOnCursor(cursor);
+            return false; // Keep the entire cursor stack unchanged; never discard its overflow.
         }
-
-        for (int slot = 0; slot < 36 && remaining > 0; slot++) {
-            if (!isEmpty(inventory.getItem(slot))) {
-                continue;
-            }
-            int put = Math.min(max, remaining);
-            ItemStack part = template.clone();
-            part.setAmount(put);
-            applyPlayerStackLimit(player, part);
-            inventory.setItem(slot, part);
-            remaining -= put;
-        }
-
-        while (remaining > 0) {
-            int put = Math.min(max, remaining);
-            ItemStack part = template.clone();
-            part.setAmount(put);
-            applyPlayerStackLimit(player, part);
-            Item dropped = player.getWorld().dropItemNaturally(player.getLocation(), part);
-            dropped.setPickupDelay(10);
-            remaining -= put;
-        }
+        inventory.setStorageContents(planned);
+        player.setItemOnCursor(normalizedCursor);
+        return true;
     }
 
     private int getPackageAmount(int index) {
@@ -909,8 +1196,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         loadMessages();
 
         maxBonusStack = Math.max(0, Math.min(32, getConfig().getInt("max-bonus-stack", 32)));
-        containerMaxStackSize = Math.max(64,
-                Math.min(99, getConfig().getInt("container-max-stack-size", 99)));
+        containerMaxStackSize = 64;
 
         // Apply the new refresh interval without registering duplicate repeating tasks.
         startRefreshTask();

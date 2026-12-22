@@ -1,25 +1,27 @@
-﻿name: StackLimit
-version: '1.0.2'
+name: StackLimit
+version: '1.0.3'
 main: tw.xingluo.stacklimit.StackLimitPlugin
 api-version: '26.3'
-description: ?拙振??銝????捆?刻?憿摮??softdepend:
+description: Per-player item stack size upgrades.
+softdepend:
   - Vault
 loadbefore:
   - AutoPickup
+
 commands:
   stackshop:
-    description: ????銝?????
+    description: Open the StackLimit upgrade shop.
     usage: /stackshop
     permission: stackshop.use
   stackadmin:
-    description: 蝞∠??拙振????鞈?
-    usage: /stackadmin <reload|update|view|set|reset> [?拙振] [?詨奭
+    description: Manage StackLimit player upgrades.
+    usage: /stackadmin <reload|update|view|set|reset> [player] [amount]
     permission: stacklimit.admin
+
 permissions:
   stackshop.use:
-    description: 雿輻??????
+    description: Allows access to the StackLimit shop.
     default: true
   stacklimit.admin:
-    description: 蝞∠??拙振????鞈?
+    description: Allows administration of StackLimit.
     default: op
-

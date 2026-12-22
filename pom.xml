@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>tw.xingluo</groupId>
     <artifactId>stacklimit</artifactId>
-    <version>1.0.2</version>
+    <version>1.0.3</version>
     <packaging>jar</packaging>
     <name>StackLimit</name>
     <description>Per-player stack upgrades with AutoPickup compatibility and GitHub updates.</description>

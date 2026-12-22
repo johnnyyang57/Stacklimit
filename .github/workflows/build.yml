@@ -13,6 +13,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -38,11 +40,21 @@ jobs:
           ls -lah target
           test -s target/StackLimit.jar
 
+      - name: Generate SHA-256 checksum
+        run: sha256sum target/StackLimit.jar > target/StackLimit.jar.sha256
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: target/StackLimit.jar
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: StackLimit-${{ github.ref_name }}
-          path: target/StackLimit.jar
+          name: StackLimit-${{ github.run_number }}
+          path: |
+            target/StackLimit.jar
+            target/StackLimit.jar.sha256
           if-no-files-found: error
           retention-days: 30
 

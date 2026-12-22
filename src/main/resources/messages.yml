@@ -1,12 +1,13 @@
-﻿# StackLimit 1.0.2 - all plugin messages are customizable here.
+# StackLimit 1.0.3 - all plugin messages are customizable here.
 # Color codes use '&' (example: &aGreen). Placeholders are described in README.md.
 # Apply edits with: /stackadmin reload
 
 prefix: "&8[&bStackLimit&8] &r"
 
 general:
-  no-permission: "%prefix%&c雿????蝙?冽迨?誘??
-  player-only: "%prefix%&c?芣??拙振?臭誑雿輻甇斗?隞扎?
+  no-permission: "%prefix%&c你沒有權限執行此操作。"
+  player-only: "%prefix%&c此指令只能由玩家執行。"
+  no-space-to-split: "%prefix%&c拆分堆疊需要更多空位。請先清出空間，物品不會被刪除。"
 
 shop:
   title: "&8??銝?????"
@@ -43,8 +44,8 @@ reload:
 # Server console log messages. These are also customizable.
 log:
   vault-missing: "Vault economy service was not found. Check Vault and your economy provider. Disabling StackLimit."
-  enabled: "StackLimit 1.0.2 enabled. Extra stack cap: +%max_bonus%."
-  storage-mode: "Using Paper max_stack_size components and expandable storage inventories; native inventory actions are not cancelled."
+  enabled: "StackLimit 1.0.3 enabled. Extra stack cap: +%max_bonus%."
+  storage-mode: "Using player-only stack components; shared storage is normalized to vanilla stack sizes and oversized transfers are preflighted."
   disabled: "StackLimit disabled; player upgrade data saved."
   command-missing: "plugin.yml is missing command definition: %command%"
   data-folder-failed: "Could not create plugin data folder."
