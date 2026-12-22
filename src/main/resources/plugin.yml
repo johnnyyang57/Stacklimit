@@ -1,5 +1,5 @@
-﻿name: StackLimit
-version: '1.0.2'
+name: StackLimit
+version: '1.0.3'
 main: tw.xingluo.stacklimit.StackLimitPlugin
 api-version: '26.3'
 description: ?拙振??銝????捆?刻?憿摮??softdepend:
