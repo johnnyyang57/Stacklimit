@@ -453,6 +453,14 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
     }
 
+    private ItemStack[] cloneItems(ItemStack[] source) {
+        ItemStack[] copy = new ItemStack[source.length];
+        for (int slot = 0; slot < source.length; slot++) {
+            copy[slot] = isEmpty(source[slot]) ? null : source[slot].clone();
+        }
+        return copy;
+    }
+
     private boolean insertOverflow(ItemStack[] contents, int excludedSlot,
                                    ItemStack template, int amount, int maxStack) {
         int remaining = amount;
@@ -488,7 +496,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (inventory.getMaxStackSize() != 64) {
             inventory.setMaxStackSize(64);
         }
-        ItemStack[] planned = inventory.getContents().clone();
+        ItemStack[] planned = cloneItems(inventory.getContents());
         boolean changed = false;
         for (int slot = 0; slot < planned.length; slot++) {
             ItemStack stack = planned[slot];
@@ -752,7 +760,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
     private boolean normalizeStorageOverflow(Player player) {
         PlayerInventory inventory = player.getInventory();
-        ItemStack[] planned = inventory.getStorageContents().clone();
+        ItemStack[] planned = cloneItems(inventory.getStorageContents());
         boolean changed = false;
         for (int slot = 0; slot < planned.length; slot++) {
             ItemStack stack = planned[slot];
@@ -825,6 +833,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         ItemStack[] planned = inventory.getStorageContents().clone();
         if (!insertOverflow(planned, -1, cursor, overflow, allowed)) {
             notifyNoSplitSpace(player);
+            player.setItemOnCursor(cursor);
             return false; // Keep the entire cursor stack unchanged; never discard its overflow.
         }
         inventory.setStorageContents(planned);
