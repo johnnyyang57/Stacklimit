@@ -99,7 +99,7 @@ final class UpdateChecker {
         final String repository = configuredRepository == null
                 ? "johnnyyang57/Stacklimit" : configuredRepository.trim();
         String currentVersion = plugin.getPluginMeta().getVersion();
-        boolean autoDownload = plugin.getConfig().getBoolean("updates.auto-download", true);
+        boolean autoDownload = plugin.getConfig().getBoolean("updates.auto-download", false);
 
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
             boolean downloadStarted = false;
