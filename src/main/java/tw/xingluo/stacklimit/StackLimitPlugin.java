@@ -411,32 +411,65 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      * Returns true if the entity was split.
      */
     private boolean splitGroundItemEntity(Item entity, int keepAmount, int remainderMax, boolean stripPrimary) {
-        ItemStack stack = entity.getItemStack();
-        if (isEmpty(stack) || keepAmount <= 0 || stack.getAmount() <= keepAmount) {
+        if (entity == null || entity.isDead() || !entity.isValid()) {
             return false;
         }
+
+        ItemStack original = entity.getItemStack();
+        if (isEmpty(original) || keepAmount <= 0 || original.getAmount() <= keepAmount) {
+            return false;
+        }
+
         Location location = entity.getLocation();
         if (location.getWorld() == null) {
             return false;
         }
+
         int chunkSize = Math.max(1, remainderMax);
-        int remaining = stack.getAmount() - keepAmount;
-        ItemStack remainderTemplate = stack.clone();
+        int originalAmount = original.getAmount();
+        int remaining = originalAmount - keepAmount;
+        ItemStack remainderTemplate = original.clone();
         stripLegacyStackLimitComponent(remainderTemplate);
+
+        ItemStack primary = original.clone();
+        primary.setAmount(keepAmount);
         if (stripPrimary) {
-            stripLegacyStackLimitComponent(stack);
+            stripLegacyStackLimitComponent(primary);
         }
-        stack.setAmount(keepAmount);
-        entity.setItemStack(stack);
-        while (remaining > 0) {
-            int amount = Math.min(chunkSize, remaining);
-            ItemStack part = remainderTemplate.clone();
-            part.setAmount(amount);
-            Item extra = location.getWorld().dropItemNaturally(location, part);
-            extra.setPickupDelay(10);
-            remaining -= amount;
+
+        // Spawn all remainder entities before changing the source entity. If any
+        // spawn fails, remove the partial remainder set and leave the source intact.
+        List<Item> spawned = new ArrayList<>();
+        try {
+            while (remaining > 0) {
+                int amount = Math.min(chunkSize, remaining);
+                ItemStack part = remainderTemplate.clone();
+                part.setAmount(amount);
+                Item extra = location.getWorld().dropItemNaturally(location, part);
+                if (extra == null || !extra.isValid()) {
+                    throw new IllegalStateException("Could not create a remainder item entity");
+                }
+                extra.setPickupDelay(10);
+                spawned.add(extra);
+                remaining -= amount;
+            }
+
+            entity.setItemStack(primary);
+            return true;
+        } catch (RuntimeException exception) {
+            for (Item extra : spawned) {
+                if (extra != null && extra.isValid()) {
+                    extra.remove();
+                }
+            }
+            // Restore the original stack if the source update failed after spawning.
+            if (entity.isValid()) {
+                entity.setItemStack(original);
+            }
+            getLogger().severe("Failed to split oversized ground item; source stack was preserved: "
+                    + exception.getMessage());
+            return false;
         }
-        return true;
     }
 
     /** Player inventory slots must be able to hold the expanded per-item limit. */
