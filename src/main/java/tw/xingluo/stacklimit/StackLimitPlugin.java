@@ -330,10 +330,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         prepareStorageInventory(top);
         applyPlayerInventoryLimits(player);
 
-        // Temporarily remove StackLimit's component while other plugins inspect item identity.
-        // The next-tick refresh restores each player's purchased limit after their handlers run.
-        exposeVanillaItemsToPluginHandlers(player);
-
         // A legacy overstack in a full container cannot be split without a free slot.
         // Block direct interaction with that slot until the player makes room elsewhere.
         if (event.getClickedInventory() == top) {
@@ -360,8 +356,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         Inventory top = event.getView().getTopInventory();
         prepareStorageInventory(top);
         applyPlayerInventoryLimits(player);
-        exposeVanillaItemsToPluginHandlers(player);
-
         // Never let a drag push a legacy overstack from a container into another inventory.
         if (!isEmpty(event.getOldCursor())
                 && event.getOldCursor().getAmount() > event.getOldCursor().getType().getMaxStackSize()
@@ -602,9 +596,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             if (!normalizeStorageInventory(inventory) && player != null && player.isOnline()) {
                 player.sendMessage(msg("general.no-space-to-split"));
             }
-            if (player != null && player.isOnline()) {
-                refreshPlayer(player, false);
-            }
         }, 1L);
     }
 
@@ -792,9 +783,9 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     }
 
     /**
-     * Refresh metadata on existing items and split stacks that exceed this player's current limit.
-     * Compaction is only requested after pickup/join/purchase/admin changes, not after every click,
-     * so a player can deliberately split and sort stacks without the plugin instantly recombining them.
+     * Refresh player-owned items and split stacks that exceed this player's current limit.
+     * Container normalization is handled by inventory open/click/drag and hopper events, not here.
+     * Compaction is only requested after pickup/join/purchase/admin changes.
      */
     private void refreshPlayer(Player player, boolean compact) {
         if (!player.isOnline()) {
@@ -804,10 +795,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         preparePlayerInventory(player);
         PlayerInventory inventory = player.getInventory();
         ItemStack[] contents = inventory.getContents();
-        if (player.getOpenInventory() != null) {
-            prepareStorageInventory(player.getOpenInventory().getTopInventory());
-        }
-
         // First normalize metadata on every player-inventory slot so isSimilar() compares
         // the same stack-size component for otherwise identical items.
         for (int slot = 0; slot < contents.length; slot++) {
