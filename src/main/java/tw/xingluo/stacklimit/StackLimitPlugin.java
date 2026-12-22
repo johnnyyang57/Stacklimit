@@ -478,39 +478,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         return item.setItemMeta(meta);
     }
 
-    private boolean isLegacyStackLimitComponent(Player player, ItemStack item) {
-        if (player == null || isEmpty(item) || item.getType().getMaxStackSize() <= 1) {
-            return false;
-        }
-        ItemMeta meta = item.getItemMeta();
-        if (meta == null || !meta.hasMaxStackSize()) {
-            return false;
-        }
-        int vanilla = item.getType().getMaxStackSize();
-        int stored = meta.getMaxStackSize();
-        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
-        // Keep the old component on an over-limit stack until a transactional split fits.
-        return item.getAmount() <= wanted
-                && stored > vanilla && stored <= Math.min(99, vanilla + 32);
-    }
-
-    private void exposeVanillaItemsToPluginHandlers(Player player) {
-        PlayerInventory inventory = player.getInventory();
-        ItemStack[] contents = inventory.getContents();
-        for (int slot = 0; slot < contents.length; slot++) {
-            ItemStack item = contents[slot];
-            if (!isEmpty(item) && isLegacyStackLimitComponent(player, item)) {
-                stripLegacyStackLimitComponent(item);
-                inventory.setItem(slot, item);
-            }
-        }
-        ItemStack cursor = player.getItemOnCursor();
-        if (!isEmpty(cursor) && isLegacyStackLimitComponent(player, cursor)) {
-            stripLegacyStackLimitComponent(cursor);
-            player.setItemOnCursor(cursor);
-        }
-    }
-
     private ItemStack[] cloneItems(ItemStack[] source) {
         ItemStack[] copy = new ItemStack[source.length];
         for (int slot = 0; slot < source.length; slot++) {
