@@ -33,6 +33,6 @@ updates:
   enabled: true
   github-repository: "johnnyyang57/Stacklimit"
   check-interval-hours: 12
-  auto-download: true
+  auto-download: false
   notify-ops: true
 
