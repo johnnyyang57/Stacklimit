@@ -494,7 +494,10 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
         int vanilla = item.getType().getMaxStackSize();
         int stored = meta.getMaxStackSize();
-        return stored > vanilla && stored <= Math.min(99, vanilla + 32);
+        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+        // Keep the old component on an over-limit stack until a transactional split fits.
+        return item.getAmount() <= wanted
+                && stored > vanilla && stored <= Math.min(99, vanilla + 32);
     }
 
     private void exposeVanillaItemsToPluginHandlers(Player player) {
@@ -716,9 +719,12 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     public void onDropPrepare(PlayerDropItemEvent event) {
         ItemStack dropped = event.getItemDrop().getItemStack();
         if (!isEmpty(dropped)) {
-            // Ground items use vanilla item data; the receiver gets their own limit on pickup.
-            stripLegacyStackLimitComponent(dropped);
-            event.getItemDrop().setItemStack(dropped);
+            // Strip the component only when the amount already fits the vanilla stack;
+            // preserve oversized ground stacks until pickup can safely normalize them.
+            if (dropped.getAmount() <= dropped.getType().getMaxStackSize()) {
+                stripLegacyStackLimitComponent(dropped);
+                event.getItemDrop().setItemStack(dropped);
+            }
         }
     }
 
