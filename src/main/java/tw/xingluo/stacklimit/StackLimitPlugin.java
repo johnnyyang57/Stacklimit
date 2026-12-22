@@ -34,7 +34,6 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
@@ -229,7 +228,11 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             int stored = meta.getMaxStackSize();
             // A component in StackLimit 1.0.2's historical range belongs to the old
             // implementation; evaluate it against the receiving player's purchase.
-            if (stored > vanilla && stored <= Math.min(99, vanilla + 32)) {
+            // An explicit vanilla-sized component is behaviorally identical to
+            // having no component. Canonicalize it to this player's limit so it
+            // cannot make an otherwise identical stack fail Minecraft's component
+            // equality check.
+            if (stored == vanilla || (stored > vanilla && stored <= Math.min(99, vanilla + 32))) {
                 return wanted;
             }
             return stored;
@@ -261,8 +264,13 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (meta.hasMaxStackSize()) {
             int existing = meta.getMaxStackSize();
             int legacyUpperBound = Math.min(99, vanilla + 32);
-            if (existing <= vanilla || existing > legacyUpperBound) {
-                return false; // Preserve explicit components outside StackLimit's historical range.
+            // A component equal to the vanilla limit is redundant: normalize it
+            // just like an absent component. This avoids two otherwise identical
+            // stacks differing only by an explicit "64" max_stack_size component.
+            boolean vanillaEquivalent = existing == vanilla;
+            boolean legacyStackLimit = existing > vanilla && existing <= legacyUpperBound;
+            if (!vanillaEquivalent && !legacyStackLimit) {
+                return false; // Preserve non-vanilla components owned by other plugins.
             }
             // Do not lower an over-sized stack's component before its overflow
             // has been safely placed elsewhere. normalizeStorageOverflow preflights it.
@@ -522,6 +530,11 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
      * StackLimit range (vanilla+1 through vanilla+32, max 99) is the only safe
      * signature available. It is removed from real storage before sorting/moving.
      */
+    /**
+     * Canonicalize only max_stack_size values that StackLimit can safely identify
+     * as vanilla-equivalent or written by the legacy StackLimit 1.0.2 range.
+     * Other plugins' custom limits are deliberately preserved.
+     */
     private boolean stripLegacyStackLimitComponent(ItemStack item) {
         if (isEmpty(item) || item.getType().getMaxStackSize() <= 1) {
             return false;
@@ -530,12 +543,18 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (meta == null || !meta.hasMaxStackSize()) {
             return false;
         }
+
         int vanilla = item.getType().getMaxStackSize();
         int stored = meta.getMaxStackSize();
-        int upperBound = Math.min(99, vanilla + 32);
-        if (stored <= vanilla || stored > upperBound) {
+        int legacyUpperBound = Math.min(99, vanilla + 32);
+        boolean vanillaEquivalent = stored == vanilla;
+        boolean legacyStackLimit = stored > vanilla && stored <= legacyUpperBound;
+        if (!vanillaEquivalent && !legacyStackLimit) {
             return false;
         }
+
+        // Removing an explicit vanilla value makes it component-identical to an
+        // otherwise identical stack that never had max_stack_size set.
         meta.setMaxStackSize(null);
         return item.setItemMeta(meta);
     }
@@ -780,12 +799,6 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onCommandCompatibility(PlayerCommandPreprocessEvent event) {
-        Player player = event.getPlayer();
-        scheduleRefresh(player, false);
-    }
-
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onInteractCompatibility(PlayerInteractEvent event) {
         Player player = event.getPlayer();
         scheduleRefresh(player, false);
     }
