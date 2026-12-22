@@ -232,7 +232,12 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         return Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
     }
 
-    /** Add this player's upgrade only to items without an explicit max_stack_size component. */
+    /**
+     * Apply the current player's limit. StackLimit 1.0.2 did not tag ownership of
+     * its max_stack_size component, so values in its historical vanilla+1..+32
+     * range are migrated to the current player's value (or removed for non-buyers).
+     * Components outside that range are left untouched for other plugins.
+     */
     private boolean applyPlayerStackLimit(Player player, ItemStack item) {
         if (isEmpty(item)) {
             return false;
@@ -244,8 +249,28 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
         int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
         ItemMeta meta = item.getItemMeta();
-        if (meta == null || meta.hasMaxStackSize() || wanted <= vanilla) {
-            // Never remove or overwrite a component owned by this or another plugin.
+        if (meta == null) {
+            return false;
+        }
+
+        if (meta.hasMaxStackSize()) {
+            int existing = meta.getMaxStackSize();
+            int legacyUpperBound = Math.min(99, vanilla + 32);
+            if (existing <= vanilla || existing > legacyUpperBound) {
+                return false; // Preserve explicit components outside StackLimit's historical range.
+            }
+            if (wanted <= vanilla) {
+                meta.setMaxStackSize(null);
+                return item.setItemMeta(meta);
+            }
+            if (existing == wanted) {
+                return false;
+            }
+            meta.setMaxStackSize(wanted);
+            return item.setItemMeta(meta);
+        }
+
+        if (wanted <= vanilla) {
             return false;
         }
         meta.setMaxStackSize(wanted);
@@ -459,8 +484,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         }
         int vanilla = item.getType().getMaxStackSize();
         int stored = meta.getMaxStackSize();
-        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
-        return wanted > vanilla && stored == wanted;
+        return stored > vanilla && stored <= Math.min(99, vanilla + 32);
     }
 
     private void exposeVanillaItemsToPluginHandlers(Player player) {
@@ -632,6 +656,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (incoming != null) {
             for (ItemStack stack : incoming) {
                 if (!isEmpty(stack)) {
+                    stripLegacyStackLimitComponent(stack);
                     applyPlayerStackLimit(player, stack);
                 }
             }
@@ -652,6 +677,7 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             if (entity instanceof Item dropped) {
                 ItemStack stack = dropped.getItemStack();
                 if (!isEmpty(stack)) {
+                    stripLegacyStackLimitComponent(stack);
                     applyPlayerStackLimit(player, stack);
                     dropped.setItemStack(stack);
                 }
@@ -668,6 +694,8 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         Item itemEntity = event.getItem();
         ItemStack groundStack = itemEntity.getItemStack();
         if (!isEmpty(groundStack)) {
+            // Migrate old dropped stacks first, then apply only this receiver's upgrade.
+            stripLegacyStackLimitComponent(groundStack);
             applyPlayerStackLimit(player, groundStack);
             itemEntity.setItemStack(groundStack);
         }
