@@ -223,13 +223,18 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             return 1;
         }
 
+        int wanted = Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
         ItemMeta meta = item.getItemMeta();
-        // An explicit component may belong to another plugin or may have been
-        // persisted when this stack was stored. Treat it as authoritative.
         if (meta != null && meta.hasMaxStackSize()) {
-            return meta.getMaxStackSize();
+            int stored = meta.getMaxStackSize();
+            // A component in StackLimit 1.0.2's historical range belongs to the old
+            // implementation; evaluate it against the receiving player's purchase.
+            if (stored > vanilla && stored <= Math.min(99, vanilla + 32)) {
+                return wanted;
+            }
+            return stored;
         }
-        return Math.min(99, vanilla + getUpgrade(player.getUniqueId()));
+        return wanted;
     }
 
     /**
@@ -258,6 +263,11 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             int legacyUpperBound = Math.min(99, vanilla + 32);
             if (existing <= vanilla || existing > legacyUpperBound) {
                 return false; // Preserve explicit components outside StackLimit's historical range.
+            }
+            // Do not lower an over-sized stack's component before its overflow
+            // has been safely placed elsewhere. normalizeStorageOverflow preflights it.
+            if (item.getAmount() > wanted) {
+                return false;
             }
             if (wanted <= vanilla) {
                 meta.setMaxStackSize(null);
@@ -824,11 +834,15 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             }
             int allowed = getAllowedStack(player, stack);
             if (stack.getAmount() <= allowed) {
+                if (applyPlayerStackLimit(player, stack)) {
+                    changed = true;
+                }
                 continue;
             }
             int overflow = stack.getAmount() - allowed;
-            ItemStack template = stack.clone();
             stack.setAmount(allowed);
+            applyPlayerStackLimit(player, stack);
+            ItemStack template = stack.clone();
             if (!insertOverflow(planned, slot, template, overflow, allowed)) {
                 return false; // Do not reduce the source stack unless every item has a destination.
             }
@@ -885,13 +899,15 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         int overflow = cursor.getAmount() - allowed;
         PlayerInventory inventory = player.getInventory();
         ItemStack[] planned = cloneItems(inventory.getStorageContents());
-        if (!insertOverflow(planned, -1, cursor, overflow, allowed)) {
+        ItemStack normalizedCursor = cursor.clone();
+        normalizedCursor.setAmount(allowed);
+        applyPlayerStackLimit(player, normalizedCursor);
+        if (!insertOverflow(planned, -1, normalizedCursor, overflow, allowed)) {
             player.setItemOnCursor(cursor);
             return false; // Keep the entire cursor stack unchanged; never discard its overflow.
         }
         inventory.setStorageContents(planned);
-        cursor.setAmount(allowed);
-        player.setItemOnCursor(cursor);
+        player.setItemOnCursor(normalizedCursor);
         return true;
     }
 
