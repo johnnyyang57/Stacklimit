@@ -229,7 +229,11 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
             int stored = meta.getMaxStackSize();
             // A component in StackLimit 1.0.2's historical range belongs to the old
             // implementation; evaluate it against the receiving player's purchase.
-            if (stored > vanilla && stored <= Math.min(99, vanilla + 32)) {
+            // An explicit vanilla-sized component is behaviorally identical to
+            // having no component. Canonicalize it to this player's limit so it
+            // cannot make an otherwise identical stack fail Minecraft's component
+            // equality check.
+            if (stored == vanilla || (stored > vanilla && stored <= Math.min(99, vanilla + 32))) {
                 return wanted;
             }
             return stored;
@@ -261,8 +265,13 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
         if (meta.hasMaxStackSize()) {
             int existing = meta.getMaxStackSize();
             int legacyUpperBound = Math.min(99, vanilla + 32);
-            if (existing <= vanilla || existing > legacyUpperBound) {
-                return false; // Preserve explicit components outside StackLimit's historical range.
+            // A component equal to the vanilla limit is redundant: normalize it
+            // just like an absent component. This avoids two otherwise identical
+            // stacks differing only by an explicit "64" max_stack_size component.
+            boolean vanillaEquivalent = existing == vanilla;
+            boolean legacyStackLimit = existing > vanilla && existing <= legacyUpperBound;
+            if (!vanillaEquivalent && !legacyStackLimit) {
+                return false; // Preserve non-vanilla components owned by other plugins.
             }
             // Do not lower an over-sized stack's component before its overflow
             // has been safely placed elsewhere. normalizeStorageOverflow preflights it.
