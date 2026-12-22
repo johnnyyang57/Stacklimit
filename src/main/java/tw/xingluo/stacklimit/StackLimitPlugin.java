@@ -689,14 +689,12 @@ public final class StackLimitPlugin extends JavaPlugin implements Listener, Comm
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onCommandCompatibility(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
-        exposeVanillaItemsToPluginHandlers(player);
         scheduleRefresh(player, false);
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onInteractCompatibility(PlayerInteractEvent event) {
         Player player = event.getPlayer();
-        exposeVanillaItemsToPluginHandlers(player);
         scheduleRefresh(player, false);
     }
 
