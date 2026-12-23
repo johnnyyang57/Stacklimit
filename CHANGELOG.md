@@ -1,18 +1,27 @@
-# Changelog
+# 變更紀錄
 
-## 1.0.2 — release preparation (not yet published)
+本文件記錄 StackLimit 各版本的重要變更。詳細相容性與測試狀態請參閱 TESTING.md 及 docs/COMPATIBILITY.md。
 
-### Included in this preparation
-- Correct GitHub Actions artifact path to match the current POM output: `target/StackLimit.jar`.
-- Add manual `workflow_dispatch` builds.
-- Add an explicit non-empty JAR output check before artifact upload.
-- Align plugin metadata, messages and documentation to version 1.0.2 when the apply script runs.
-- Document verified features and compatibility limitations honestly.
+## [1.0.3]
 
-### Not yet implemented / not verified
-- Dedicated JMC AutoPickup integration for direct inventory insertion paths.
-- Integration with the server's third-party buyback/shop item matcher.
-- In-game GitHub update checker and safe update download.
-- Runtime tests on Paper 26.3 and 26.4.
+### 功能與相容性
+- 提供玩家個別堆疊容量升級與 Vault 經濟商店。
+- 提供管理員查詢、設定、重設玩家升級及重新載入設定的指令。
+- 支援自訂訊息與 GitHub Release 更新檢查。
+- 改善玩家背包、容器、漏斗及物品搬運流程的相容性。
+- 修正已回報的 JMC AutoPickup、第三方商店物品比對及封包操作問題（依維護者實際環境回報）。
 
-Do not publish this as a release claiming those fixes are complete.
+### 安全與建置
+- 更新器自動下載預設關閉。
+- GitHub Actions 建置產物提供 SHA-256 校驗檔與 Build Provenance。
+- 固定輸出檔名為 StackLimit.jar。
+
+### 已知限制
+- Paper 26.4 執行期相容性尚未確認。
+- 第三方插件相容性仍須依實際插件版本與操作流程驗證。
+
+## 版本紀錄維護原則
+
+- 新增版本時，依序記錄新增功能、修正、相容性變更及已知問題。
+- 不將尚未測試的項目列為已修復。
+- Release Notes 應與實際 Git tag、建置產物及測試結果一致。
