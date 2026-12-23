@@ -1,69 +1,69 @@
-# StackLimit 1.0.3 - all plugin messages are customizable here.
-# Color codes use '&' (example: &aGreen). Placeholders are described in README.md.
-# Apply edits with: /stackadmin reload
+# StackLimit 1.0.3
+# 所有玩家可見訊息與伺服器日誌文字皆可在此自訂。
+# 顏色代碼使用 &，例如 &a。
+# 修改後執行 /stackadmin reload。
 
 prefix: "&8[&bStackLimit&8] &r"
 
 general:
   no-permission: "%prefix%&c你沒有權限執行此操作。"
   player-only: "%prefix%&c此指令只能由玩家執行。"
-  no-space-to-split: "%prefix%&c拆分堆疊需要更多空位。請先清出空間，物品不會被刪除。"
+  no-space-to-split: "%prefix%&c拆分堆疊需要更多背包空間，請先清出空位。物品不會被刪除。"
 
 shop:
-  title: "&8??銝?????"
-  item-name: "&a&l?? +%amount% ??銝?"
-  lore-current: "&7?桀?憿????賂?&e+%current% &7/ +%max%"
-  lore-old-price: "&7??鞎餌嚗?c&m%old_price%&r &a%price%"
-  lore-price: "&7??鞎餌嚗?a%price%"
+  title: "&8堆疊升級商店"
+  item-name: "&a&l堆疊容量 +%amount%"
+  lore-current: "&7目前額外堆疊：&e+%current% &7/ +%max%"
+  lore-old-price: "&7升級價格：&c&m%old_price%&r &a%price%"
+  lore-price: "&7升級價格：&a%price%"
   lore-spacer: ""
-  lore-click: "&e[暺?鞈潸眺 +%amount%]"
-  error-over-cap: "%prefix%&c鞈潸眺敺?頞??擃?蝝???(+%max%)嚗?
-  error-insufficient-funds: "%prefix%&c雿??銝雲嚗?
-  error-withdraw: "%prefix%&c??狡憭望?嚗?error%"
-  purchase-success: "%prefix%&a????嚗??憭?????&e+%next%"
+  lore-click: "&e[點擊購買 +%amount%]"
+  error-over-cap: "%prefix%&c購買後將超過升級上限（+%max%）。"
+  error-insufficient-funds: "%prefix%&c你的餘額不足，無法購買此升級。"
+  error-withdraw: "%prefix%&c扣款失敗：%error%"
+  purchase-success: "%prefix%&a購買成功！你的額外堆疊上限已提升至 &e+%next%"
 
 admin:
-  help-title: "%prefix%&e=== 蝞∠??∪????恣??==="
-  help-reload: "%prefix%&a/stackadmin reload &7- ?頛 config.yml ??messages.yml"
-  help-update: "%prefix%&a/stackadmin update &7- 瑼Ｘ GitHub ?啁???
-  help-view: "%prefix%&a/stackadmin view <?拙振> &7- ?亦??拙振?豢?"
-  help-set: "%prefix%&a/stackadmin set <?拙振> <?詨? &7- 靽格?拙振?豢?"
-  help-reset: "%prefix%&a/stackadmin reset <?拙振> &7- ?蔭?拙振?豢?"
-  view: "%prefix%&a?拙振 &e%player% &a?桀?????蝝??&e+%value%"
-  usage-set: "%prefix%&c?澆?嚗?stackadmin set <?拙振> <?詨?>"
-  invalid-number: "%prefix%&c?詨澆???湔??
-  value-out-of-range: "%prefix%&c?詨澆?????0 ??%max%??
-  set-success: "%prefix%&a撌脣??拙振 &e%player% &a????蝝?耨?寧嚗?e+%value%"
-  reset-success: "%prefix%&a撌脤?蝵桃摰?&e%player% &a????蝝??"
+  help-title: "%prefix%&e=== StackLimit 管理員指令 ==="
+  help-reload: "%prefix%&a/stackadmin reload &7- 重新載入 config.yml 與 messages.yml"
+  help-update: "%prefix%&a/stackadmin update &7- 檢查 GitHub 更新"
+  help-view: "%prefix%&a/stackadmin view <玩家> &7- 查看玩家升級數值"
+  help-set: "%prefix%&a/stackadmin set <玩家> <數值> &7- 設定玩家升級數值"
+  help-reset: "%prefix%&a/stackadmin reset <玩家> &7- 重設玩家升級數值"
+  view: "%prefix%&a玩家 &e%player% &a目前額外堆疊上限：&e+%value%"
+  usage-set: "%prefix%&c用法：/stackadmin set <玩家> <數值>"
+  invalid-number: "%prefix%&c升級數值必須是有效的整數。"
+  value-out-of-range: "%prefix%&c升級數值必須介於 0 至 %max% 之間。"
+  set-success: "%prefix%&a已將玩家 &e%player% &a的額外堆疊上限設定為：&e+%value%"
+  reset-success: "%prefix%&a已重設玩家 &e%player% &a的額外堆疊升級。"
 
 reload:
-  success: "%prefix%&aStackLimit 閮剖????臬歇?頛嚗?
-  details: "%prefix%&7?擃?憭???&e+%max_bonus% &7| 摰孵銝?嚗?e%container_max% &7| 撌脫?蝔?啁摰塚?&e%online%"
-  data-preserved: "%prefix%&8?拙振撌脰頃鞎瑞???鞈?銝?鋡急??扎?
+  success: "%prefix%&aStackLimit 設定與訊息已重新載入。"
+  details: "%prefix%&7額外堆疊上限：&e+%max_bonus% &7| 容器上限：&e%container_max% &7| 已排程玩家：&e%online%"
+  data-preserved: "%prefix%&8玩家升級資料已保留，不會因重新載入而重設。"
 
-# Server console log messages. These are also customizable.
+# 以下訊息會寫入伺服器主控台。
 log:
-  vault-missing: "Vault economy service was not found. Check Vault and your economy provider. Disabling StackLimit."
-  enabled: "StackLimit 1.0.3 enabled. Extra stack cap: +%max_bonus%."
-  storage-mode: "Using player-only stack components; shared storage is normalized to vanilla stack sizes and oversized transfers are preflighted."
-  disabled: "StackLimit disabled; player upgrade data saved."
-  command-missing: "plugin.yml is missing command definition: %command%"
-  data-folder-failed: "Could not create plugin data folder."
-  messages-folder-failed: "Could not create plugin data folder while preparing messages.yml."
-  invalid-uuid: "Ignoring invalid player UUID: %uuid%"
-  save-data-failed: "Failed to save player stack data: %error%"
-  configuration-reloaded: "Configuration and messages reloaded. Max bonus: +%max_bonus%, container max: %container_max%, online players scheduled: %online%."
+  vault-missing: "找不到 Vault 經濟服務，請確認 Vault 與經濟插件已正確安裝。StackLimit 將停用。"
+  enabled: "StackLimit 1.0.3 已啟用。額外堆疊上限：+%max_bonus%。"
+  storage-mode: "使用玩家專屬堆疊元件；共享容器維持原版堆疊上限，超量搬運會先檢查空間。"
+  disabled: "StackLimit 已停用，玩家升級資料已保存。"
+  command-missing: "plugin.yml 缺少指令定義：%command%"
+  data-folder-failed: "無法建立插件資料資料夾。"
+  messages-folder-failed: "建立 messages.yml 所需的插件資料資料夾失敗。"
+  invalid-uuid: "忽略無效的玩家 UUID：%uuid%"
+  save-data-failed: "保存玩家堆疊資料失敗：%error%"
+  configuration-reloaded: "設定與訊息已重新載入。額外堆疊上限：+%max_bonus%，容器上限：%container_max%，已排程玩家：%online%。"
 
 update:
-  disabled: "%prefix%&cGitHub ?湔瑼Ｘ撌脣??具?
-  check-started: "%prefix%&7甇?瑼Ｘ GitHub ?湔..."
-  check-running: "%prefix%&e?湔瑼Ｘ撌脣?瑁?銝准?
-  no-release: "%prefix%&eGitHub 撠?澆?甇?? Release??
-  up-to-date: "%prefix%&a?桀?撌脫??啁??穿?&e%version%"
-  available: "%prefix%&a?潛?啁?嚗?e%latest% &7嚗??%current%嚗?
-  asset-missing: "%prefix%&cRelease %latest% 蝻箏? StackLimit.jar??
-  checksum-missing: "%prefix%&cRelease %latest% 蝻箏? SHA-256 ?⊿?瑼?撌脣?瘨?頛?
-  downloaded: "%prefix%&a撌脤?霅蒂銝? %latest%??摰??隡箸??典??冽?啜?
-  download-failed: "%prefix%&c銝??湔憭望?嚗?error%"
-  check-failed: "%prefix%&c瑼Ｘ GitHub ?湔憭望?嚗?error%"
-
+  disabled: "%prefix%&cGitHub 更新檢查目前已停用。"
+  check-started: "%prefix%&7正在檢查 GitHub 更新..."
+  check-running: "%prefix%&e更新檢查正在執行中，請稍候。"
+  no-release: "%prefix%&eGitHub 尚未發布可用的正式版本。"
+  up-to-date: "%prefix%&a目前已是最新版本：&e%version%"
+  available: "%prefix%&a發現新版本：&e%latest% &7（目前版本：%current%）"
+  asset-missing: "%prefix%&cRelease %latest% 找不到 StackLimit.jar。"
+  checksum-missing: "%prefix%&cRelease %latest% 缺少 SHA-256 校驗檔，已取消下載。"
+  downloaded: "%prefix%&a已下載版本 %latest%。請依照伺服器維護流程安裝並重新啟動。"
+  download-failed: "%prefix%&c下載更新失敗：%error%"
+  check-failed: "%prefix%&c檢查 GitHub 更新失敗：%error%"

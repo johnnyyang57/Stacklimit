@@ -1,15 +1,15 @@
-name: StackLimit Build and Release
+name: StackLimit Release
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-stacklimit:
@@ -23,17 +23,26 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: '25'
           cache: maven
 
       - name: Build StackLimit
         run: mvn -B --no-transfer-progress clean verify
 
-      - name: Upload StackLimit JAR
+      - name: Verify and checksum StackLimit
+        working-directory: target
+        run: |
+          set -euo pipefail
+          test -s StackLimit.jar
+          sha256sum StackLimit.jar > StackLimit.jar.sha256
+
+      - name: Upload StackLimit release artifact
         uses: actions/upload-artifact@v4
         with:
           name: stacklimit-jar
-          path: target/StackLimit.jar
+          path: |
+            target/StackLimit.jar
+            target/StackLimit.jar.sha256
           if-no-files-found: error
           retention-days: 14
 
@@ -56,7 +65,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
           cache: maven
           cache-dependency-path: autopickup/pom.xml
 
@@ -80,13 +89,16 @@ jobs:
           fi
           cp "${jars[0]}" dist/AutoPickup-StackLimit-Compat.jar
           cp autopickup/LICENSE.txt dist/AutoPickup-LICENSE.txt
+          cd dist
+          sha256sum AutoPickup-StackLimit-Compat.jar > AutoPickup-StackLimit-Compat.jar.sha256
 
-      - name: Upload patched AutoPickup JAR
+      - name: Upload patched AutoPickup artifact
         uses: actions/upload-artifact@v4
         with:
           name: autopickup-compat-jar
           path: |
             dist/AutoPickup-StackLimit-Compat.jar
+            dist/AutoPickup-StackLimit-Compat.jar.sha256
             dist/AutoPickup-LICENSE.txt
           if-no-files-found: error
           retention-days: 14
@@ -109,11 +121,10 @@ jobs:
           name: autopickup-compat-jar
           path: dist
 
-      - name: Generate SHA-256 checksums
-        working-directory: dist
-        run: |
-          sha256sum StackLimit.jar > StackLimit.jar.sha256
-          sha256sum AutoPickup-StackLimit-Compat.jar > AutoPickup-StackLimit-Compat.jar.sha256
+      - name: Attest StackLimit build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/StackLimit.jar
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
