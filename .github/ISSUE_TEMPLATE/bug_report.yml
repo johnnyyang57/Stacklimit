@@ -1,0 +1,61 @@
+name: Bug report
+description: 回報 StackLimit 錯誤或相容性問題
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        請先搜尋既有 Issues。請勿貼上密碼、權杖、玩家個資或伺服器機密。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: StackLimit 版本
+      placeholder: "1.0.3"
+    validations:
+      required: true
+  - type: input
+    id: paper-version
+    attributes:
+      label: Paper 完整版本
+    validations:
+      required: true
+  - type: input
+    id: java-version
+    attributes:
+      label: Java 版本
+    validations:
+      required: true
+  - type: textarea
+    id: related-plugins
+    attributes:
+      label: 相關插件與版本
+      description: 請列出 Vault、經濟、AutoPickup、整理或商店插件。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 預期結果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 實際結果與日誌
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前確認
+      options:
+        - label: 我已搜尋過既有 Issues。
+          required: true
+        - label: 我已移除日誌中的個資與機密。
+          required: true
